@@ -1,0 +1,650 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "panel.hpp"
+#include <QOpenGLFunctions>
+#include <QOpenGLWidget>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QtDBus>
+#include <QtNetwork>
+#include <QtWidgets>
+#include <clocale>
+#include <mpv/client.h>
+#include <mpv/render_gl.h>
+
+#include "../bomi/player/mpris.hpp"
+
+class Video : public QOpenGLWidget {
+  mpv_render_context *render = nullptr;
+  static void redraw(void *data) {
+    auto v = static_cast<Video *>(data);
+    QMetaObject::invokeMethod(v, [v] { v->update(); }, Qt::QueuedConnection);
+  }
+  void cleanup() {
+    if (!render)
+      return;
+    makeCurrent();
+    mpv_render_context_set_update_callback(render, nullptr, nullptr);
+    mpv_render_context_free(render);
+    render = nullptr;
+    doneCurrent();
+  }
+
+public:
+  mpv_handle *player;
+  explicit Video(mpv_handle *h) : player(h) { setMinimumSize(320, 180); }
+  ~Video() override {
+    if (context())
+      disconnect(context(), nullptr, this, nullptr);
+    cleanup();
+  }
+  void initializeGL() override {
+    mpv_opengl_init_params gl{
+        [](void *, const char *name) {
+          return reinterpret_cast<void *>(
+              QOpenGLContext::currentContext()->getProcAddress(name));
+        },
+        nullptr};
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL},
+        {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl},
+        {}};
+    int rc = mpv_render_context_create(&render, player, params);
+    if (rc < 0)
+      qFatal("mpv OpenGL: %s", mpv_error_string(rc));
+    connect(context(), &QOpenGLContext::aboutToBeDestroyed, this,
+            &Video::cleanup);
+    mpv_render_context_set_update_callback(render, redraw, this);
+  }
+  void paintGL() override {
+    if (!render)
+      return;
+    QSize pixels = size() * devicePixelRatioF();
+    mpv_opengl_fbo fbo{int(defaultFramebufferObject()), pixels.width(),
+                       pixels.height(), 0};
+    int flip = 1;
+    mpv_render_param args[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
+                               {MPV_RENDER_PARAM_FLIP_Y, &flip},
+                               {}};
+    mpv_render_context_render(render, args);
+  }
+  void mouseDoubleClickEvent(QMouseEvent *) override {
+    auto w = window();
+    w->isFullScreen() ? w->showNormal() : w->showFullScreen();
+  }
+};
+
+QString stamp(int t) {
+  return QString("%1:%2:%3")
+      .arg(t / 3600)
+      .arg(t / 60 % 60, 2, 10, QChar('0'))
+      .arg(t % 60, 2, 10, QChar('0'));
+}
+
+namespace sessions {
+QStringList normalize(QStringList);
+QString series(const QFileInfo &);
+QStringList folder(const QDir &, QString group = {}, QString type = {});
+} // namespace sessions
+namespace frames {
+static QImage image(const mpv_node &);
+}
+class Player : public QWidget {
+  friend class mpris::Player;
+  mpris::Player *media = nullptr;
+  bool shuffled = false;
+  QString icons;
+  mpv_handle *h;
+  QListWidget *list = new QListWidget;
+  QLabel *title = new QLabel("Otvori ili prevuci video ili muziku");
+  QLabel *clock = new QLabel;
+  QSlider *seek = new QSlider(Qt::Horizontal);
+  QPushButton *play;
+  QTimer timer;
+  QSettings prefs;
+  QMenuBar *bar = new QMenuBar;
+  QWidget *header = new QWidget, *footer = new QWidget;
+  Video *video;
+  QSlider *volume = new QSlider(Qt::Horizontal);
+  QComboBox *speed = new QComboBox;
+  QPushButton *mute, *prev, *next;
+  QString modern, current;
+  QTimer hideControls;
+  int playing = -1;
+  bool idle = true, autoExit = false;
+  QStackedLayout *panels = new QStackedLayout;
+  QQuickWidget *quick = nullptr;
+  void switchPanel(QString theme);
+  QString apiKey = qEnvironmentVariable("OPENSUBTITLES_API_KEY");
+  void online();
+  QSystemTrayIcon *tray = nullptr;
+  bool pausedByWindow = false;
+  QVariantMap tracksState;
+  void captureTracks();
+  void restoreTracks();
+  void setTray();
+  QString trackKey(const QString &path) {
+    return "tracks/" + positionKey(path).section('/', 1);
+  }
+  QByteArray activeGraph;
+  void applyTuning(const QVariantMap &values);
+  void tuningDialog(bool audio);
+  void crop(double aspect);
+  QTimer osdTimer;
+  QString osdMessage;
+  void notifyAction(const QList<QByteArray> &args);
+  int volumeStep() { return prefs.value("volumeStep", 5).toInt(); }
+  void menus();
+  void blackFrame();
+  void subtitleView();
+  using Edit = QPair<QByteArray, QByteArray>;
+  QList<Edit> undo, redo;
+  void restore(QList<Edit> &src, QList<Edit> &dest) {
+    if (src.isEmpty())
+      return;
+    auto [key, v] = src.takeLast();
+    dest.append({key, value(key).toUtf8()});
+    command({"set", key, v});
+  }
+  void edit(QList<QByteArray> args) {
+    if (args.size() >= 3 && (args.first() == "set" || args.first() == "add")) {
+      auto old = value(args[1]).toUtf8();
+      if (!old.isEmpty()) {
+        undo.append({args[1], old});
+        if (undo.size() > 100)
+          undo.removeFirst();
+        redo.clear();
+      }
+    }
+    command(args);
+  }
+  void settings();
+  void applySettings();
+  void history();
+  QLabel *preview = nullptr;
+  QTimer previewTimer;
+  QCache<int, QPixmap> previewCache{48};
+  QProcess decoder;
+  QPoint previewPoint;
+  int decoding = -1, previewSecond = -1;
+  QString decodingPath;
+  void setupTimeline();
+  void drawPreview();
+  void hoverTimeline(double, QPoint);
+  QString bookmarkKey();
+  void mark();
+  void bookmarkMenu(QMenu *);
+  quint64 frameId = 100;
+  QHash<quint64, std::function<void(QImage)>> captures;
+  void snapshot(bool ask, bool subs);
+  void capture(bool subs, std::function<void(QImage)> done);
+  bool saveFrame(const QImage &, const QString &, bool);
+  void frameViewer(QString, QImage, QImage);
+  void showInfo();
+  void syncList();
+  void remember(bool finished = false);
+  void openFolder();
+  void tracks(QMenu *, QString, QByteArray);
+  void contextMenuEvent(QContextMenuEvent *e) override;
+  bool eventFilter(QObject *, QEvent *) override;
+  void changeEvent(QEvent *) override;
+  void closeEvent(QCloseEvent *e) override {
+    captureTracks();
+    remember();
+    prefs.setValue("geometry", saveGeometry());
+    QWidget::closeEvent(e);
+  }
+  QString value(const QByteArray &key) {
+    auto raw = mpv_get_property_string(h, key.constData());
+    QString v = QString::fromUtf8(raw);
+    mpv_free(raw);
+    return v;
+  }
+  void command(QList<QByteArray> args) {
+    if (args.first() == "playlist-shuffle")
+      shuffled = true;
+    if (args.first() == "playlist-unshuffle" ||
+        (args.first() == "loadfile" && args.last() == "replace"))
+      shuffled = false;
+    QList<const char *> a;
+    for (auto &arg : args)
+      a << arg.constData();
+    a << nullptr;
+    int rc = mpv_command_async(h, 0, a.data());
+    if (rc >= 0 && !idle && prefs.value("osd", true).toBool())
+      notifyAction(args);
+    if (rc < 0)
+      title->setText(mpv_error_string(rc));
+  }
+  double number(const char *name, double fallback = 0) {
+    double n;
+    return mpv_get_property(h, name, MPV_FORMAT_DOUBLE, &n) < 0 ? fallback : n;
+  }
+  double lastPosition = 0;
+  QString positionKey(QString path) {
+    return "positions/" +
+           QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256)
+               .toHex();
+  }
+  void refresh() {
+    while (true) {
+      auto e = mpv_wait_event(h, 0);
+      if (e->event_id == MPV_EVENT_NONE)
+        break;
+      if (e->event_id == MPV_EVENT_SEEK && media)
+        emit media->Seeked(qint64(number("time-pos") * 1e6));
+      if (e->event_id == MPV_EVENT_PROPERTY_CHANGE)
+        syncList();
+      if (e->event_id == MPV_EVENT_COMMAND_REPLY &&
+          captures.contains(e->reply_userdata)) {
+        auto done = captures.take(e->reply_userdata);
+        auto reply = static_cast<mpv_event_command *>(e->data);
+        done(e->error < 0 || !reply ? QImage() : frames::image(reply->result));
+        continue;
+      }
+      if (e->event_id == MPV_EVENT_COMMAND_REPLY && e->error < 0)
+        title->setText(QString("Komanda nije uspela • %1")
+                           .arg(mpv_error_string(e->error)));
+
+      if (e->event_id == MPV_EVENT_FILE_LOADED) {
+        hoverTimeline(-1, {});
+        previewCache.clear();
+        idle = false;
+        undo.clear();
+        redo.clear();
+        auto s = mpv_get_property_string(h, "media-title");
+        title->setText(QString::fromUtf8(s));
+        mpv_free(s);
+        setWindowTitle(title->text() + " — Bomi");
+        if (tray)
+          tray->setToolTip(windowTitle());
+        tracksState.clear();
+        pausedByWindow = false;
+        lastPosition = 0;
+        current = value("path");
+        if (!QFileInfo(current).isFile() ||
+            !prefs.value("history", true).toBool())
+          current.clear();
+        if (!current.isEmpty()) {
+          auto recent = prefs.value("recent").toStringList();
+          recent.removeAll(current);
+          recent.prepend(current);
+          while (recent.size() > 100) {
+            auto path = recent.takeLast();
+            prefs.remove(trackKey(path));
+            prefs.remove(positionKey(path));
+          }
+          prefs.setValue("recent", recent);
+          restoreTracks();
+          double saved = prefs.value(positionKey(current)).toDouble();
+          if (saved > 0 && prefs.value("resume", true).toBool())
+            command({"seek", QByteArray::number(saved), "absolute+exact"});
+        }
+      }
+      if (e->event_id == MPV_EVENT_END_FILE) {
+        auto end = static_cast<mpv_event_end_file *>(e->data);
+        if (autoExit && end->reason == MPV_END_FILE_REASON_EOF &&
+            value("idle-active") == "yes")
+          close();
+        remember(end->reason == MPV_END_FILE_REASON_EOF);
+        current.clear();
+        idle = true;
+        hoverTimeline(-1, {});
+        if (end->reason == MPV_END_FILE_REASON_ERROR)
+          title->setText(QString("Greška pri otvaranju • %1")
+                             .arg(mpv_error_string(end->error)));
+      }
+    }
+    int pos = number("playlist-pos", -1);
+    if (pos != playing) {
+      if (auto item = list->item(playing))
+        item->setIcon({});
+      playing = pos;
+      if (auto item = list->item(pos)) {
+        item->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+        list->setCurrentRow(pos);
+      }
+    }
+    if (!current.isEmpty()) {
+      lastPosition = number("time-pos", lastPosition);
+      captureTracks();
+    }
+    int dur = number("duration"), t = number("time-pos");
+    seek->setEnabled(dur > 0);
+    if (!seek->isSliderDown()) {
+      seek->setMaximum(dur);
+      seek->setValue(t);
+    }
+    clock->setText(stamp(t) + " / " + stamp(dur));
+    int paused = 0;
+    mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
+    bool classic = prefs.value("classic", true).toBool();
+    bool silent = value("mute") == "yes";
+    if (classic) {
+      play->setIcon(
+          QIcon(idle || paused ? icons + "play.png" : icons + "pause.png"));
+      mute->setIcon(
+          QIcon(silent ? icons + "speaker-off.png" : icons + "speaker-on.png"));
+    } else {
+      play->setText(idle || paused ? "▶" : "Ⅱ");
+      mute->setText(silent ? "Bez zvuka" : "Zvuk");
+    }
+    if (quick && panels->currentWidget() == quick && quick->rootObject()) {
+      auto root = quick->rootObject();
+      root->setProperty("playing", !idle && !paused);
+      root->setProperty("muted", silent);
+      root->setProperty(
+          "progress",
+          dur > 0 ? qBound(0., number("time-pos") / number("duration", dur), 1.)
+                  : 0.);
+      root->setProperty("loudness", volume->value() / 100.);
+      root->setProperty("times", clock->text());
+      root->setProperty("caption", title->text());
+    }
+    if (!speed->view()->isVisible()) {
+      QSignalBlocker block(speed);
+      speed->setCurrentText(QString::number(number("speed", 1), 'g', 3) + "×");
+    }
+  }
+  void choose() { load(QFileDialog::getOpenFileNames(this, "Otvori medije")); }
+  void toggle() {
+    if (!list->count())
+      choose();
+    else if (idle)
+      start(qMax(0, list->currentRow()));
+    else
+      command({"cycle", "pause"});
+  }
+  void start(int i) {
+    command({"playlist-play-index", QByteArray::number(i)});
+    command({"set", "pause", "no"});
+  }
+  void subtitle(QString path) {
+    if (!path.isEmpty())
+      command({"sub-add", path.toUtf8(), "select"});
+  }
+  void dragEnterEvent(QDragEnterEvent *e) override {
+    if (e->mimeData()->hasUrls())
+      e->acceptProposedAction();
+  }
+  void dropEvent(QDropEvent *e) override {
+    QStringList paths;
+    for (auto u : e->mimeData()->urls())
+      paths << (u.isLocalFile() ? u.toLocalFile() : u.toString());
+    load(paths);
+    e->acceptProposedAction();
+  }
+
+public:
+  void openRequest(QStringList paths, bool append);
+  void load(QStringList paths) {
+    paths = sessions::normalize(paths);
+    if (paths.isEmpty())
+      return;
+    if (paths.size() == 1 && !idle &&
+        QStringList{"srt", "ass", "vtt", "ssa"}.contains(
+            QFileInfo(paths.first()).suffix().toLower())) {
+      subtitle(paths.first());
+      return;
+    }
+    int selected = 0;
+    if (paths.size() == 1) {
+      QFileInfo file(paths.first());
+      QString mode = prefs.value("autoList", "Epizode").toString();
+      if (file.isDir())
+        paths = sessions::folder(QDir(file.absoluteFilePath()));
+      else if (file.isFile() && mode != "Isključeno") {
+        auto group = mode == "Epizode" ? sessions::series(file) : QString();
+        auto type = QMimeDatabase()
+                        .mimeTypeForFile(file, QMimeDatabase::MatchExtension)
+                        .name()
+                        .section('/', 0, 0);
+        if ((mode == "Fascikla" || (!group.isEmpty() && type == "video")) &&
+            (type == "audio" || type == "video")) {
+          auto candidates = sessions::folder(file.dir(), group, type + "/");
+          int index = candidates.indexOf(file.absoluteFilePath());
+          if (index >= 0) {
+            selected = index;
+            paths = candidates;
+          }
+        }
+      }
+    }
+    if (paths.isEmpty()) {
+      title->setText("Nema medijskih fajlova u fascikli");
+      return;
+    }
+    captureTracks();
+    remember();
+    // Load the requested episode first to avoid playback of earlier episodes.
+    command({"loadfile", paths[selected].toUtf8(), "replace"});
+    for (int i = 0; i < paths.size(); ++i)
+      if (i != selected)
+        command({"loadfile", paths[i].toUtf8(), "append"});
+    if (selected)
+      command({"playlist-move", "0", QByteArray::number(selected + 1)});
+    list->setVisible(paths.size() > 1 && !isFullScreen());
+    command({"set", "pause", "no"});
+  }
+  explicit Player(mpv_handle *handle) : h(handle) {
+    setWindowTitle("Bomi");
+    setWindowIcon(QIcon::fromTheme("bomi"));
+    setAcceptDrops(true);
+    resize(1000, 630);
+    modern = R"(
+            QWidget { background:#12161e; color:#edf2fc; font-size:14px; }
+            QPushButton, QComboBox { background:#232c3b; border:none; border-radius:6px; padding:8px 12px; }
+            QPushButton:hover, QListWidget::item:selected { background:#305888; }
+            QPushButton#play { background:#8dcaff; color:#101c30; font-weight:bold; }
+            QSlider::groove:horizontal { height:5px; background:#394458; border-radius:2px; }
+            QSlider::sub-page:horizontal { background:#81c4ff; }
+            QSlider::handle:horizontal { background:white; width:12px; margin:-4px 0; border-radius:6px; }
+            QListWidget { border:none; } QListWidget::item { padding:8px; }
+        )";
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(bar);
+    auto top = new QHBoxLayout(header);
+    layout->addWidget(header);
+    auto button = [this](QHBoxLayout *row, QString name, QString hint,
+                         auto fn) {
+      auto b = new QPushButton(name);
+      b->setToolTip(hint);
+      b->setFocusPolicy(Qt::NoFocus);
+      row->addWidget(b);
+      connect(b, &QPushButton::clicked, this, fn);
+      return b;
+    };
+    button(top, "Otvori", "Ctrl+O", [this] { choose(); });
+    button(top, "URL", "Otvori mrežnu adresu", [this] {
+      auto url = QInputDialog::getText(this, "Otvori URL", "Adresa").trimmed();
+      if (!url.isEmpty())
+        load({url});
+    });
+    title->setTextFormat(Qt::PlainText);
+    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    top->addWidget(title, 1);
+    button(top, "Titl", "Dodaj titl", [this] {
+      subtitle(QFileDialog::getOpenFileName(this, "Otvori titl"));
+    });
+    button(top, "Lista", "Prikaži ili sakrij listu",
+           [this] { list->setVisible(!list->isVisible()); });
+    auto center = new QHBoxLayout;
+    layout->addLayout(center, 1);
+    video = new Video(h);
+    center->addWidget(video, 1);
+    video->setMouseTracking(true);
+    video->installEventFilter(this);
+    list->setMaximumWidth(260);
+    center->addWidget(list);
+    list->hide();
+    connect(list, &QListWidget::itemActivated, this,
+            [this](auto item) { start(list->row(item)); });
+    layout->addWidget(footer);
+    footer->setLayout(panels);
+    auto standard = new QWidget;
+    panels->addWidget(standard);
+    auto bottom = new QVBoxLayout(standard);
+    connect(panels, &QStackedLayout::currentChanged, this, [this](int index) {
+      auto item = panels->widget(index);
+      footer->setFixedHeight(item == quick ? quick->height()
+                                           : item->sizeHint().height());
+    });
+    bottom->addWidget(seek);
+    seek->setFocusPolicy(Qt::NoFocus);
+    setupTimeline();
+    seek->installEventFilter(this);
+    connect(seek, &QSlider::sliderReleased, this, [this] {
+      command({"seek", QByteArray::number(seek->value()), "absolute"});
+    });
+    auto row = new QHBoxLayout;
+    bottom->addLayout(row);
+    prev =
+        button(row, "⏮", "Prethodni", [this] { command({"playlist-prev"}); });
+    play = button(row, "▶", "Reprodukcija ili pauza (Space)",
+                  [this] { toggle(); });
+    play->setObjectName("play");
+    next = button(row, "⏭", "Sledeći", [this] { command({"playlist-next"}); });
+    row->addWidget(clock);
+    row->addStretch();
+    speed->setEditable(true);
+    speed->lineEdit()->setReadOnly(true);
+    speed->setFocusPolicy(Qt::NoFocus);
+    speed->setFixedWidth(103);
+    speed->addItems({"0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"});
+    speed->setCurrentIndex(2);
+    row->addWidget(speed);
+    connect(speed, &QComboBox::currentTextChanged, this, [this](QString s) {
+      command({"set", "speed", s.chopped(1).toUtf8()});
+    });
+    mute = button(row, "Zvuk", "Uključi ili isključi zvuk (M)",
+                  [this] { command({"cycle", "mute"}); });
+    volume->setFocusPolicy(Qt::NoFocus);
+    volume->setMaximumWidth(115);
+    volume->setRange(0, 100);
+    volume->setValue(QSettings().value("volume", 75).toInt());
+    row->addWidget(volume);
+    auto adjust = [this](int v) {
+      command({"set", "volume", QByteArray::number(v)});
+      QSettings().setValue("volume", v);
+    };
+    connect(volume, &QSlider::valueChanged, this, adjust);
+    adjust(volume->value());
+    auto full = [this] { isFullScreen() ? showNormal() : showFullScreen(); };
+    button(row, "⛶", "Ceo ekran (F)", full);
+    restoreGeometry(prefs.value("geometry").toByteArray());
+    mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
+    menus();
+    applySettings();
+    if (prefs.contains("tuning"))
+      applyTuning(prefs.value("tuning").toMap());
+    osdTimer.setSingleShot(true);
+    connect(&osdTimer, &QTimer::timeout, this, [this] {
+      if (idle || !prefs.value("osd", true).toBool())
+        return;
+      if (osdMessage.isEmpty())
+        command({"show-progress"});
+      else
+        command({"expand-properties", "show-text", osdMessage.toUtf8(),
+                 prefs.value("osd-duration", 1200).toByteArray()});
+    });
+    hideControls.setSingleShot(true);
+    connect(&hideControls, &QTimer::timeout, this, [this] {
+      if (isFullScreen() && video->underMouse()) {
+        footer->hide();
+        video->setCursor(Qt::BlankCursor);
+      }
+    });
+    connect(&timer, &QTimer::timeout, this, &Player::refresh);
+    timer.start(200);
+  }
+};
+
+#include "frames.inc"
+#include "session.inc"
+
+#include "controls.inc"
+#include "mpris.inc"
+#include "online.inc"
+#include "panel.inc"
+#include "search.inc"
+#include "timeline.inc"
+#include "tuning.inc"
+
+int main(int argc, char **argv) {
+  if (argc == 2 && QByteArray(argv[1]) == "--version")
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+  QApplication app(argc, argv);
+  std::setlocale(LC_NUMERIC, "C");
+  app.setOrganizationName("bomi");
+  app.setApplicationName("bomi");
+  app.setDesktopFileName("bomi");
+  auto args = app.arguments().mid(1);
+  bool test = args.value(0) == "--test-playback";
+  bool version = args == QStringList{"--version"};
+  bool separate = args.removeAll("--new-window") > 0;
+  bool append = args.removeAll("--enqueue") > 0;
+  bool wake = args.removeAll("--wake") > 0;
+  args.removeAll("--open");
+  if (test)
+    args.removeFirst();
+  args = sessions::normalize(args);
+  WindowRequest request;
+  if (!version && !test && !separate &&
+      (wake || append || QSettings().value("reuseWindow", true).toBool()) &&
+      sessions::forward(request, args, append))
+    return 0;
+  auto h = mpv_create();
+  if (!h)
+    return 1;
+  mpv_set_option_string(h, "vo", "libmpv");
+  mpv_set_option_string(h, "hwdec", "auto-safe");
+  mpv_set_option_string(h, "idle", "yes");
+  mpv_set_option_string(
+      h, "reset-on-next-file",
+      "audio-delay,sub-delay,aid,sid,sub-visibility,video-crop");
+  QTemporaryDir testDir;
+  if (test) {
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       testDir.path());
+    mpv_set_option_string(h, "ao", "null");
+  }
+  if (mpv_initialize(h) < 0)
+    return 1;
+
+  int result = 0;
+  if (version) {
+    for (auto key : {"mpv-version", "ffmpeg-version"}) {
+      auto s = mpv_get_property_string(h, key);
+      printf("%s %s\n", key, s ? s : "?");
+      mpv_free(s);
+    }
+    printf("Qt %s\n", qVersion());
+  } else {
+
+    Player w(h);
+    QObject::connect(&request, &WindowRequest::received, &w,
+                     &Player::openRequest);
+    mpris::RootObject remote(&w);
+    w.show();
+    if (test) {
+
+      QTimer::singleShot(1300, &w, [&] {
+        double t = 0;
+        mpv_get_property(h, "time-pos", MPV_FORMAT_DOUBLE, &t);
+        auto frame =
+            w.findChild<QOpenGLWidget *>()->grabFramebuffer().scaled(32, 18);
+        QSet<QRgb> colors;
+        for (int y = 0; y < frame.height(); ++y)
+          for (int x = 0; x < frame.width(); ++x)
+            colors.insert(frame.pixel(x, y));
+        printf("Playback %.2fs, %lld colors\n", t, (long long)colors.size());
+        app.exit(t > 0.1 && colors.size() > 8 ? 0 : 2);
+      });
+    }
+    QTimer::singleShot(0, &w, [&] { w.load(args); });
+    result = app.exec();
+  }
+  mpv_terminate_destroy(h);
+  return result;
+}

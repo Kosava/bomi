@@ -1,0 +1,115 @@
+# Bomi za Qt 6
+
+Ova lokalna verzija koristi Qt Widgets, Qt Quick, OpenGL, sistemski libmpv i FFmpeg.
+Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS-u pokreni
+
+    cd arch
+    makepkg -f
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-6-x86_64.pkg.tar.zst
+
+Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
+Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
+
+| Prečica | Funkcija |
+| --- | --- |
+| Ctrl+F ili Ctrl+O, Ctrl+G, Ctrl+U | Otvori fajlove, fasciklu ili URL |
+| Space, F, Esc | Pauza, ceo ekran, prekid A–B i izlazak iz celog ekrana |
+| ← / →, Page Up / Down, Home / End | Pomeri za 5, 30 ili 60 sekundi |
+| Alt+← / →, Alt+B | Kadar po kadar ili sledeći crni kadar lokalnog videa |
+| + / −, Backspace | Brzina i povratak na 1× |
+| R, E | Obeleži A pa B ili ponavljaj trenutnu repliku |
+| Shift+F, Shift+N, Shift+H | Dodaj, promeni ili sakrij titl |
+| Shift+V | Pretraži lokalni tekstualni titl i dvoklikom skoči na repliku |
+| A / D, Q, W / S | Sinhronizacija titla, reset i položaj |
+| Ctrl+A, M, N | Promena zvučnog zapisa, utišavanje i normalizacija |
+| Ctrl+S, Ctrl+Shift+S | Brzo snimanje ili pregled kadra |
+| T / G, Y / H, U / J, I / K, O | Svetlina, kontrast, zasićenost, nijansa i reset |
+| Ctrl+Z, Ctrl+Shift+Z | Poništi ili ponovi pojedinačne izmene poput svetline ili kašnjenja |
+| L, C, P, Tab | Lista, istorija, podešavanja i podaci o reprodukciji |
+
+Istorija pamti poslednjih 100 lokalnih fajlova i njihove pozicije. Briše se u prozoru istorije.
+Preko P možeš isključiti pamćenje, nastavak gledanja ili izgled Classic.
+Classic koristi originalne ikone. U podešavanjima su i kompleti Breeze, Breeze Dark i Faenza-Zukitwo. Stare QML teme i baza istorije ne učitavaju se direktno.
+Pretraga titla radi uz FFmpeg za tekstualne zapise koje može da pretvori u SRT.
+Slikovni titlovi, kao PGS, nemaju tekst za pretragu.
+
+Komanda bomi --version ispisuje verzije biblioteka. Za grafičke testove iz korena
+projekta pokreni bash src/qt6/check.sh. Testovi koriste privremena podešavanja,
+sintetički video i tihi audio izlaz.
+
+MPRIS povezuje plejer sa medijskim kontrolama radnog okruženja. Za rad je
+potrebna korisnička D-Bus sesija. Test pokreće zasebnu sesiju.
+
+## Revizija 3
+
+U meniju Prozor → Traka za reprodukciju izaberi Standard, simple, modern ili GaN.
+Poslednje tri trake su prilagođene za Qt Quick 6 sa originalnim slikama dugmadi.
+Modern je usidren ispod videa. Prečice i desni klik ostaju dostupni u svakom izgledu.
+
+U Podešavanjima (P) izaberi kartice Opšte, Video, Titl, Zvuk ili Prečice.
+U polju prečice pritisni željenu kombinaciju, zatim potvrdi sa OK. Vraćanje
+podrazumevanih kombinacija postaje trajno tek kada potvrdiš izmene.
+Prikazane prečice u ovom dokumentu važe za početna podešavanja.
+
+Ctrl+Shift+F otvara pretragu titlova. Za direktan pristup unesi svoj API ključ
+sa https://www.opensubtitles.com/consumers ili ga prosledi preko promenljive
+OPENSUBTITLES_API_KEY. Program ne čuva ključ na disku. Pretraga šalje naziv
+i oznaku jezika servisu OpenSubtitles. Google dugme otvara pretragu u pregledaču
+i šalje Google-u upit sa nazivom i oznakom jezika, bez ključa.
+Izaberi rezultat i odredi gde da sačuvaš .srt fajl. Ako je isti video i dalje
+otvoren, program učitava titl. Preuzimanje koristi kvotu servisa.
+
+## Revizija 4
+
+Kada otvoriš jednu lokalnu epizodu, Bomi prepoznaje obrasce poput
+Serija.S01E02, Serija 1x02 i Serija Epizoda 2. Pravi listu iz iste fascikle
+i počinje od izabranog fajla. Redosled je numerički. U P → Opšte možeš
+izabrati Epizode, Fascikla (svi fajlovi istog tipa) ili Isključeno.
+Ako već izabereš više fajlova, Bomi poštuje taj izbor.
+
+U korisničkoj D-Bus sesiji novi poziv programa podrazumevano koristi postojeći
+prozor. Ctrl+N ili bomi --new-window otvara zaseban prozor. Komanda
+bomi --enqueue putanja dodaje na listu bez prekidanja reprodukcije.
+Komanda bomi --wake prikazuje postojeći glavni prozor.
+
+Opšta podešavanja uključuju pauzu videa pri minimizovanju, sistemsku ikonu
+i pamćenje zvučnih zapisa, titlova i njihovog kašnjenja uz istoriju lokalnih
+fajlova. Brisanje istorije uklanja i sačuvani izbor zapisa. Klik na sistemsku
+ikonu skriva ili prikazuje plejer ako radno okruženje podržava tu ikonu.
+Zatvaranjem prozora program se gasi.
+
+## Revizija 5
+
+Ctrl+B otvara podešavanja boje, a Ctrl+E desetopojasni ekvilajzer. Promene
+se odmah vide ili čuju. OK pamti izabrane vrednosti za sledeće pokretanje,
+a Otkaži vraća početno stanje. Za sopstveni profil unesi ime, klikni
+Sačuvaj profil pa OK. Profil uključuje i boje i ekvilajzer.
+Dugme za vraćanje na nulu deluje samo na otvorenu karticu.
+
+Video → Isecanje kadra omogućava centrirano isecanje bez menjanja izvornog
+fajla. Opcija Prema prozoru koristi odnos stranica prozora u trenutku izbora.
+Izvorni kadar uklanja isecanje. Video → Poravnanje slike određuje položaj
+u slobodnom prostoru prozora. Shift+X vraća položaj i uvećanje.
+
+P → Kontrole menja ponašanje točkića i srednjeg klika, korake zvuka i
+premotavanja, vreme skrivanja kontrola i izgled poruka preko videa.
+Shift+točkić premotava, a Ctrl+točkić menja uvećanje.
+
+## Revizija 6
+
+Ctrl+S čuva kadar. U P → Kadrovi izaberi fasciklu, PNG ili JPEG i kvalitet
+JPEG slike. Ctrl+Shift+S otvara pregled sa zumiranjem, uklapanjem u prozor,
+prikazom sa ili bez titla i kopiranjem u međuspremnik. Zumiranje pregleda
+ne menja rezoluciju snimka.
+
+Zadrži pokazivač iznad vremenske trake za prikaz vremena i sličice lokalnog
+videa. Slike se privremeno čuvaju u memoriji. U P → Kadrovi možeš da ih isključiš.
+Ctrl+M beleži trenutnu poziciju lokalnog fajla. U Reprodukcija → Obeleživači
+izaberi mesto za skok, preimenovanje ili uklanjanje. Obeleživači se čuvaju
+nezavisno od istorije.
+
+Shift+V otvara tekstualni titl. Pauziraj na pravom mestu, označi repliku
+i klikni Replika počinje sada. Kašnjenje možeš i ručno da podesiš u sekundama.
+Izvezi SRT čuva novi UTF-8 fajl sa pomerenim vremenima. Replike koje su cele
+pre početka videa se izostavljaju. Kada učitaš izvezeni titl, pritisni Q
+da isti pomak ne primeniš dvaput.

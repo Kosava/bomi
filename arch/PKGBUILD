@@ -1,34 +1,19 @@
-# Maintainer: xylosper <darklin20@gmail.com>
-# Contributor: willemw <willemw12@gmail.com>
-
+# Build from this checkout with cd arch && makepkg -f
 pkgname=bomi
-pkgver=0.9.0
-pkgrel=1
-pkgdesc="Powerful and easy-to-use multimedia player"
-arch=('i686' 'x86_64')
-url="http://$pkgname-player.github.io"
-license=('GPL')
-provides=('cmplayer')
-install=$pkgname.install
-depends=('qt5-base' 'qt5-declarative' 'qt5-x11extras' 'qt5-quickcontrols' 'icu'
-         'libdvdread' 'libdvdnav' 'libcdio-paranoia' 'libcdio'
-         'alsa-lib' 'libpulse' 'jack' 'libchardet' 'libbluray'
-         'mpg123' 'libva' 'libgl' 'fribidi' 'libass' 'ffmpeg')
-makedepends=('mesa' 'gcc' 'pkg-config' 'python')
-optdepends=('libaacs: AACS decryption for Blu-ray support'
-            'libbdplus: BD+ decryption for Blu-ray support'
-            'youtube-dl: streaming website support including YouTube')
-source=($pkgname-$pkgver.tar.gz::https://github.com/xylosper/bomi/archive/v$pkgver.tar.gz)
-md5sums=('67d252b27c6d3f771e9399b1c045f563')
-options=(debug !strip)
-
+pkgver=0.9.0.r3.qt6
+pkgrel=6
+pkgdesc="Bomi media player, local Qt 6 edition"
+arch=(x86_64)
+url="https://github.com/Kosava/bomi"
+license=(GPL-2.0-or-later)
+depends=(qt6-base qt6-declarative 'mpv>=1:0.42.0' ffmpeg gcc-libs glibc)
+makedepends=(cmake ninja pkgconf)
+options=(!debug !lto)
 build() {
-  cd "$srcdir/$pkgname-$pkgver"
-  ./configure --prefix=/usr --enable-jack --enable-cdda
-  make
+  cmake -S "$startdir/.." -B "$srcdir/build" -G Ninja \
+    -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$srcdir/build"
 }
-
 package() {
-  cd "$srcdir/$pkgname-$pkgver"
-  make DEST_DIR=$pkgdir install
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
 }
