@@ -52,9 +52,24 @@ int main(int argc, char **argv) {
       QTest::keyClick(&w, k, mods);
       QTest::qWait(300);
     };
+    auto welcome = w.findChild<QWidget *>("welcome");
+    auto controls = w.findChild<QWidget *>("controls");
+    auto video = w.findChild<QOpenGLWidget *>();
+    check(welcome && welcome->isVisible() &&
+              welcome->findChild<QPushButton *>("start"),
+          "welcome");
+    if (qEnvironmentVariableIsSet("BOMI_TEST_PREVIEW"))
+      w.grab().save("build/home7.png");
     w.load({argv[1], argv[2]});
     QTest::qWait(1100);
     check(number("time-pos") > 0, "playback");
+    check(!welcome->isVisible(), "welcome hidden");
+    for (QString theme : {"Šuma", "Grafit", "Sumrak", "Ponoć"}) {
+      for (auto a : w.findChildren<QAction *>())
+        if (a->text() == theme)
+          a->trigger();
+      check(QSettings().value("theme") == theme, qPrintable(theme));
+    }
     QDBusInterface remote(
         "org.mpris.MediaPlayer2.bomi", "/org/mpris/MediaPlayer2",
         "org.mpris.MediaPlayer2.Player", QDBusConnection::sessionBus());
@@ -220,10 +235,28 @@ int main(int argc, char **argv) {
     check(qAbs(number("time-pos") - 9) < 0.2, "black frame");
     key(Qt::Key_Equal);
     check(number("speed") > 1, "speed");
+    key(Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+    check(controls->isVisible() &&
+              video->geometry().contains(controls->geometry().center()),
+          "floating panel");
+    if (qEnvironmentVariableIsSet("BOMI_TEST_PREVIEW"))
+      w.grab().save("build/playing7.png");
+    key(Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+    check(!video->geometry().intersects(controls->geometry()), "docked panel");
     key(Qt::Key_F);
     check(w.isFullScreen(), "fullscreen");
+    auto fullSize = video->size();
+    auto point = video->rect().center();
+    QMouseEvent motion(QEvent::MouseMove, point, video->mapToGlobal(point),
+                       Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(video, &motion);
+    QTest::qWait(300);
+    check(controls->isVisible() && video->size() == fullSize &&
+              video->geometry().contains(controls->geometry().center()),
+          "fullscreen stable video");
     key(Qt::Key_Escape);
     check(!w.isFullScreen(), "escape");
+    check(list->isVisible(), "restore playlist");
     list->setCurrentRow(1);
     key(Qt::Key_Delete);
     check(list->count() == 1, "remove");

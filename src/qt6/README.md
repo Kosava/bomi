@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -f
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-6-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-7-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -44,7 +44,7 @@ potrebna korisnička D-Bus sesija. Test pokreće zasebnu sesiju.
 
 U meniju Prozor → Traka za reprodukciju izaberi Standard, simple, modern ili GaN.
 Poslednje tri trake su prilagođene za Qt Quick 6 sa originalnim slikama dugmadi.
-Modern je usidren ispod videa. Prečice i desni klik ostaju dostupni u svakom izgledu.
+Modern se može prikazati i preko videa. Prečice i desni klik ostaju dostupni u svakom izgledu.
 
 U Podešavanjima (P) izaberi kartice Opšte, Video, Titl, Zvuk ili Prečice.
 U polju prečice pritisni željenu kombinaciju, zatim potvrdi sa OK. Vraćanje
@@ -113,3 +113,14 @@ i klikni Replika počinje sada. Kašnjenje možeš i ručno da podesiš u sekund
 Izvezi SRT čuva novi UTF-8 fajl sa pomerenim vremenima. Replike koje su cele
 pre početka videa se izostavljaju. Kada učitaš izvezeni titl, pritisni Q
 da isti pomak ne primeniš dvaput.
+
+## Revizija 7
+
+Prozor → Tema prozora nudi Ponoć, Grafit, Šumu i Sumrak.
+Izbor teme ne menja izabranu traku za reprodukciju.
+
+Ctrl+Shift+L uključuje ili isključuje plutajuće kontrole u prozoru.
+Na celom ekranu traka se uvek prikazuje preko videa. Pomeri miš preko
+slike da se traka pojavi. Kada izađeš iz celog ekrana, prethodno otvorena
+lista se vraća. Animacija trake se isključuje u P → Opšte, a vreme skrivanja
+se podešava u P → Kontrole.

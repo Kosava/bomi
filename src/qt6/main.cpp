@@ -107,7 +107,18 @@ class Player : public QWidget {
   QSlider *volume = new QSlider(Qt::Horizontal);
   QComboBox *speed = new QComboBox;
   QPushButton *mute, *prev, *next;
-  QString modern, current;
+  QString accent, current;
+  QWidget *welcome = nullptr;
+  QVariantAnimation slide;
+  bool floating = false;
+  bool listBeforeFull = false;
+  double reveal = 1;
+  void applyTheme();
+  void setupWelcome();
+  void setupPanel();
+  void layoutPanel();
+  void positionPanel();
+  void showPanel(bool visible, bool animate = true);
   QTimer hideControls;
   int playing = -1;
   bool idle = true, autoExit = false;
@@ -249,6 +260,9 @@ class Player : public QWidget {
         hoverTimeline(-1, {});
         previewCache.clear();
         idle = false;
+        welcome->hide();
+        if (floating)
+          hideControls.start(prefs.value("cursorDelay", 2200).toInt());
         undo.clear();
         redo.clear();
         auto s = mpv_get_property_string(h, "media-title");
@@ -288,6 +302,10 @@ class Player : public QWidget {
         remember(end->reason == MPV_END_FILE_REASON_EOF);
         current.clear();
         idle = true;
+        welcome->show();
+        video->unsetCursor();
+        if (floating)
+          showPanel(true, false);
         hoverTimeline(-1, {});
         if (end->reason == MPV_END_FILE_REASON_ERROR)
           title->setText(QString("Greška pri otvaranju • %1")
@@ -427,19 +445,9 @@ public:
   }
   explicit Player(mpv_handle *handle) : h(handle) {
     setWindowTitle("Bomi");
-    setWindowIcon(QIcon::fromTheme("bomi"));
+    setWindowIcon(QIcon::fromTheme("bomi", QIcon(":/bomi128.png")));
     setAcceptDrops(true);
     resize(1000, 630);
-    modern = R"(
-            QWidget { background:#12161e; color:#edf2fc; font-size:14px; }
-            QPushButton, QComboBox { background:#232c3b; border:none; border-radius:6px; padding:8px 12px; }
-            QPushButton:hover, QListWidget::item:selected { background:#305888; }
-            QPushButton#play { background:#8dcaff; color:#101c30; font-weight:bold; }
-            QSlider::groove:horizontal { height:5px; background:#394458; border-radius:2px; }
-            QSlider::sub-page:horizontal { background:#81c4ff; }
-            QSlider::handle:horizontal { background:white; width:12px; margin:-4px 0; border-radius:6px; }
-            QListWidget { border:none; } QListWidget::item { padding:8px; }
-        )";
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -474,6 +482,7 @@ public:
     video = new Video(h);
     center->addWidget(video, 1);
     video->setMouseTracking(true);
+    setupWelcome();
     video->installEventFilter(this);
     list->setMaximumWidth(260);
     center->addWidget(list);
@@ -532,6 +541,7 @@ public:
     adjust(volume->value());
     auto full = [this] { isFullScreen() ? showNormal() : showFullScreen(); };
     button(row, "⛶", "Ceo ekran (F)", full);
+    setupPanel();
     restoreGeometry(prefs.value("geometry").toByteArray());
     mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
     menus();
@@ -548,18 +558,12 @@ public:
         command({"expand-properties", "show-text", osdMessage.toUtf8(),
                  prefs.value("osd-duration", 1200).toByteArray()});
     });
-    hideControls.setSingleShot(true);
-    connect(&hideControls, &QTimer::timeout, this, [this] {
-      if (isFullScreen() && video->underMouse()) {
-        footer->hide();
-        video->setCursor(Qt::BlankCursor);
-      }
-    });
     connect(&timer, &QTimer::timeout, this, &Player::refresh);
     timer.start(200);
   }
 };
 
+#include "appearance.inc"
 #include "frames.inc"
 #include "session.inc"
 

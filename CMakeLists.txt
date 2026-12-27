@@ -19,6 +19,7 @@ function(player_resources target)
   target_link_libraries(${target} PRIVATE bomi-dbus Qt6::QuickWidgets Qt6::Network)
   set_target_properties(${target} PROPERTIES AUTOMOC ON)
   target_sources(${target} PRIVATE src/qt6/panel.hpp)
+  qt_add_resources(${target} ${target}_brand PREFIX "/" BASE icons FILES icons/bomi128.png)
   qt_add_resources(${target} ${target}_qml PREFIX "/" BASE src/qt6 FILES src/qt6/Panel.qml)
   file(GLOB icons CONFIGURE_DEPENDS
     "src/bomi/skins/simple/*.png" "src/bomi/skins/modern/*.png" "src/bomi/skins/GaN/*.png")

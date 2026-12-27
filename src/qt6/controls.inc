@@ -99,16 +99,7 @@ void Player::showInfo() {
 void Player::applySettings() {
   bool classic = prefs.value("classic", true).toBool();
   icons = ":/" + prefs.value("icons", "classic").toString() + "/";
-  setStyleSheet(classic ? modern + R"(
-    QWidget { background:#292929; color:#ededed; }
-    QPushButton,QComboBox {background:#404040; border:1px solid #585858; border-radius:3px; padding:4px 8px;}
-    QPushButton#play {background:#474747;}
-    QPushButton:hover, QMenu::item:selected, QMenuBar::item:selected {background:#426684;}
-    QSlider::groove:horizontal {background:#666;}
-    QSlider::sub-page:horizontal {background:#c1d8eb;}
-  )"
-                        : modern + " QMenu::item:selected,QMenuBar::item:"
-                                   "selected {background:#305888;}");
+  applyTheme();
   for (auto b : {prev, play, next, mute}) {
     b->setIconSize(QSize(28, 28));
     b->setText("");
@@ -154,6 +145,7 @@ void Player::applySettings() {
   }
   setTray();
   switchPanel(prefs.value("panel", "Standard").toString());
+  layoutPanel();
   if (!prefs.value("history", true).toBool())
     current.clear();
   refresh();
@@ -192,7 +184,8 @@ void Player::settings() {
   flag("tray", "Ikona u sistemskoj traci");
   flag("pauseMinimized", "Pauziraj video kad je prozor minimizovan");
   flag("rememberTracks", "Pamti izbor zvuka, titla i sinhronizaciju po fajlu");
-  flag("classic", "Classic • originalne ikone");
+  flag("classic", "Koristi originalne ikone na standardnoj traci");
+  flag("animations", "Animiraj plutajuću traku");
   flag("history", "Pamti istoriju lokalnih fajlova");
   flag("resume", "Nastavi od sačuvane pozicije");
   auto field = [&](QString k, QString label, QStringList options,
@@ -207,7 +200,8 @@ void Player::settings() {
   field("autoList", "Automatska lista", {"Epizode", "Fascikla", "Isključeno"});
   field("panel", "Traka za reprodukciju",
         {"Standard", "simple", "modern", "GaN"});
-  field("icons", "Ikone za Classic",
+  field("theme", "Tema prozora", {"Ponoć", "Grafit", "Šuma", "Sumrak"});
+  field("icons", "Originalne ikone",
         {"classic", "Breeze", "Breeze Dark", "Faenza-Zukitwo"});
   form = page("Video");
   field("hwdec", "Hardversko dekodiranje",
@@ -399,10 +393,16 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
       }
     }
   }
+  if (o == footer && floating && e->type() == QEvent::Leave && !idle)
+    hideControls.start(prefs.value("cursorDelay", 2200).toInt());
   if (o == video) {
-    if (e->type() == QEvent::MouseMove && isFullScreen()) {
+    if (e->type() == QEvent::Resize || e->type() == QEvent::Move) {
+      welcome->setGeometry(video->rect());
+      positionPanel();
+    }
+    if (e->type() == QEvent::MouseMove && floating) {
       video->unsetCursor();
-      footer->show();
+      showPanel(true);
       hideControls.start(prefs.value("cursorDelay", 2200).toInt());
     }
     if (e->type() == QEvent::MouseButtonPress &&
@@ -453,14 +453,15 @@ void Player::changeEvent(QEvent *e) {
   }
   bar->setVisible(!isFullScreen());
   header->setVisible(!isFullScreen());
-  if (isFullScreen()) {
+  bool wasFull = static_cast<QWindowStateChangeEvent *>(e)->oldState().testFlag(
+      Qt::WindowFullScreen);
+  if (isFullScreen() && !wasFull) {
+    listBeforeFull = list->isVisible();
     list->hide();
-    footer->hide();
-    video->setCursor(Qt::BlankCursor);
-  } else {
-    footer->show();
-    video->unsetCursor();
   }
+  if (!isFullScreen() && wasFull)
+    list->setVisible(listBeforeFull);
+  layoutPanel();
 }
 void Player::menus() {
   auto action = [this](QMenu *menu, QString name, QString key, auto fn) {
@@ -782,11 +783,30 @@ void Player::menus() {
     autoExit = checked;
   })->setCheckable(true);
   auto window = bar->addMenu("Prozor");
+  auto overlay = action(window, "Plutajuće kontrole", "Ctrl+Shift+L",
+                        [this](bool checked) {
+                          prefs.setValue("floating", checked);
+                          layoutPanel();
+                        });
+  overlay->setCheckable(true);
+  overlay->setChecked(prefs.value("floating", false).toBool());
+  auto palette = window->addMenu("Tema prozora");
+  for (QString theme : {"Ponoć", "Grafit", "Šuma", "Sumrak"}) {
+    auto a = palette->addAction(theme, this, [this, theme] {
+      prefs.setValue("theme", theme);
+      applyTheme();
+    });
+    a->setCheckable(true);
+    connect(palette, &QMenu::aboutToShow, a, [this, a, theme] {
+      a->setChecked(prefs.value("theme", "Ponoć") == theme);
+    });
+  }
   auto themes = window->addMenu("Traka za reprodukciju");
   for (QString name : {"Standard", "simple", "modern", "GaN"}) {
     auto a = themes->addAction(name, this, [this, name] {
       prefs.setValue("panel", name);
       switchPanel(name);
+      layoutPanel();
       refresh();
     });
     a->setCheckable(true);

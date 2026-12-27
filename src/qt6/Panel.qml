@@ -7,6 +7,7 @@ import QtQuick.Layouts
 Rectangle {
     id: panel
     required property var controller
+    property color accent: "#82c9ff"
     property string theme: "simple"
     property bool playing: false
     property bool muted: false
@@ -60,7 +61,7 @@ Rectangle {
             Rectangle {
                 height: parent.height
                 width: parent.width * slider.fraction
-                color: panel.simple ? "#eeeeee" : panel.gan ? "#f5b541" : "#8ed6ff"
+                color: panel.simple ? "#eeeeee" : panel.accent
                 radius: parent.radius
             }
             Rectangle {

@@ -44,6 +44,7 @@ void Player::switchPanel(QString theme) {
     return;
   }
   quick->rootObject()->setProperty("theme", theme);
+  quick->rootObject()->setProperty("accent", QColor(accent));
   quick->setFixedHeight(theme == "simple" ? 32 : theme == "modern" ? 110 : 90);
   panels->setCurrentWidget(quick);
   footer->setFixedHeight(quick->height());
