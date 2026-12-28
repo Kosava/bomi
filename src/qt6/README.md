@@ -4,8 +4,8 @@ Ova lokalna verzija koristi Qt Widgets, Qt Quick, OpenGL, sistemski libmpv i FFm
 Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS-u pokreni
 
     cd arch
-    makepkg -f
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-7-x86_64.pkg.tar.zst
+    makepkg -sf
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-8-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -124,3 +124,26 @@ Na celom ekranu traka se uvek prikazuje preko videa. Pomeri miš preko
 slike da se traka pojavi. Kada izađeš iz celog ekrana, prethodno otvorena
 lista se vraća. Animacija trake se isključuje u P → Opšte, a vreme skrivanja
 se podešava u P → Kontrole.
+
+## Revizija 8
+
+Ctrl+U ili dugme Internet otvara prozor za mrežnu reprodukciju. Unesi
+direktnu adresu ili YouTube link i klikni Otvori adresu. Za YouTube možeš
+izabrati automatski kvalitet, željenu maksimalnu visinu ili samo zvuk.
+Dostupnost zavisi od izvora i yt-dlp. Ako nema odgovarajuće varijante,
+plejer pokušava sa najboljim dostupnim formatom. Arch paket zahteva yt-dlp.
+
+Za IPTV ili internet radio klikni M3U fajl ili unesi URL i klikni Učitaj
+M3U adresu. Izaberi grupu, pretraži stanice po nazivu i pokreni kanal
+dvoklikom. Dodaj na listu stavlja izabranu stanicu u red za reprodukciju.
+HLS se otvara kao jedan prenos. Uvoz podržava do 30 000 mrežnih stavki
+iz UTF-8 liste do 12 MiB. Za lokalne medije koristi Lista → Otvori listu.
+
+Uvezena lista ostaje u memoriji do zatvaranja programa. Dodaj u omiljene
+pamti izabranu stanicu, a ikona za čuvanje u polju adrese pamti direktan
+link. Omiljene stanice i ručno izvezene liste sadrže cele adrese bez
+šifrovanja. Ako URL sadrži podatke za pristup, nemoj deliti te fajlove.
+Mrežna reprodukcija se ne dodaje u istoriju lokalnih fajlova.
+
+Grafički test koristi HTTP server na adresi 127.0.0.1, testni video i
+generisanu tišinu. Ne kontaktira javne radio-stanice ili YouTube.

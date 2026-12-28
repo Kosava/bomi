@@ -19,6 +19,7 @@ int main(int argc, char **argv) {
   mpv_set_option_string(
       h, "reset-on-next-file",
       "audio-delay,sub-delay,aid,sid,sub-visibility,video-crop");
+  streams::configure(h);
   if (mpv_initialize(h) < 0)
     return 3;
   int errors = 0;
@@ -367,6 +368,141 @@ int main(int argc, char **argv) {
     w.load({argv[1]});
     QTest::qWait(850);
     check(qAbs(number("sub-delay") - 0.1) < 0.001, "restore subtitle delay");
+    // All network fixtures are served on loopback. No public streams are
+    // needed.
+    QTcpServer server;
+    check(server.listen(QHostAddress::LocalHost, 0), "local streaming server");
+    auto base = QString("http://127.0.0.1:%1/").arg(server.serverPort());
+    QByteArray m3u = "#EXTM3U\r\n#EXTINF:-1 group-title=\"TV\" "
+                     "tvg-name=\"Example, TV\",Local TV\r\nmovie.mp4\r\n"
+                     "#EXTINF:-1 radio=\"true\",Local "
+                     "Radio\nradio.wav\nmovie.mp4\nfile:///tmp/example.mp4\n";
+    auto parsed = streams::parse(m3u, QUrl(base + "list.m3u"));
+    check(parsed.channels.size() == 2 &&
+              parsed.channels.first().name == "Local TV" &&
+              parsed.channels.last().group == "Radio" &&
+              parsed.channels.last().url == base + "radio.wav",
+          "M3U names, groups and relative URLs");
+    check(streams::parse("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n1.ts",
+                         QUrl(base))
+              .hls,
+          "HLS detection");
+    check(streams::youtube("www.youtube.com") && streams::youtube("youtu.be") &&
+              !streams::youtube("notyoutube.com") &&
+              streams::format("720").contains("height<=720"),
+          "YouTube URL and quality");
+    auto get = [&](const char *name) {
+      auto ptr = mpv_get_property_string(h, name);
+      auto s = QString::fromUtf8(ptr);
+      mpv_free(ptr);
+      return s;
+    };
+    check(get("ytdl") == "yes", "mpv ytdl hook option");
+    QFile fixture(argv[1]);
+    check(fixture.open(QIODevice::ReadOnly), "HTTP fixture");
+    auto movie = fixture.readAll();
+    QByteArray radio;
+    QDataStream wav(&radio, QIODevice::WriteOnly);
+    wav.setByteOrder(QDataStream::LittleEndian);
+    wav.writeRawData("RIFF", 4);
+    wav << quint32(160000 + 36);
+    wav.writeRawData("WAVEfmt ", 8);
+    wav << quint32(16) << quint16(1) << quint16(1) << quint32(8000)
+        << quint32(16000) << quint16(2) << quint16(16);
+    wav.writeRawData("data", 4);
+    wav << quint32(160000);
+    radio.append(QByteArray(160000, '\0'));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+      auto client = server.nextPendingConnection();
+      QObject::connect(client, &QTcpSocket::readyRead, client, [&, client] {
+        if (!client->peek(8192).contains("\r\n\r\n"))
+          return;
+        auto request = client->readAll();
+        auto path = request.split(' ').value(1);
+        bool isRadio = path == "/radio.wav", isList = path == "/list.m3u";
+        auto data = isList ? m3u : isRadio ? radio : movie;
+        auto type = isList    ? "audio/x-mpegurl"
+                    : isRadio ? "audio/wav"
+                              : "video/mp4";
+        auto range =
+            QRegularExpression("Range: bytes=(\\d+)-",
+                               QRegularExpression::CaseInsensitiveOption)
+                .match(QString::fromLatin1(request));
+        QByteArray reply = "HTTP/1.1 ";
+        if (range.hasMatch()) {
+          auto start = range.captured(1).toInt();
+          reply += "206 Partial Content\r\nContent-Range: bytes " +
+                   QByteArray::number(start) + "-" +
+                   QByteArray::number(data.size() - 1) + "/" +
+                   QByteArray::number(data.size()) + "\r\n";
+          data = data.mid(start);
+        } else
+          reply += "200 OK\r\n";
+        reply += "Connection: close\r\nAccept-Ranges: bytes\r\nContent-Type: " +
+                 QByteArray(type) +
+                 "\r\nContent-Length: " + QByteArray::number(data.size()) +
+                 "\r\n\r\n";
+        client->write(reply + data);
+        client->disconnectFromHost();
+      });
+    });
+    auto recent = QSettings().value("recent");
+    QTimer::singleShot(250, &w, [&] {
+      auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (!d) {
+        check(false, "network dialog");
+        return;
+      }
+      auto rows = d->findChild<QTreeWidget *>("stations");
+      d->findChild<QLineEdit *>("streamUrl")->setText(base + "list.m3u");
+      d->findChild<QPushButton *>("loadRemote")->click();
+      check(
+          QTest::qWaitFor([&] { return rows->topLevelItemCount() == 2; }, 3500),
+          "remote M3U import");
+      d->findChild<QComboBox *>("streamGroups")->setCurrentText("Radio");
+      d->findChild<QLineEdit *>("streamSearch")->setText("local");
+      check(rows->currentItem() &&
+                rows->currentItem()->text(0) == "Local Radio",
+            "channel search");
+      if (!rows->currentItem()) {
+        d->reject();
+        return;
+      }
+      QTimer::singleShot(150, d, [&] {
+        auto prompt =
+            qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+        if (prompt)
+          prompt->accept();
+      });
+      d->findChild<QPushButton *>("favoriteChannel")->click();
+      check(QSettings().value("stations").toList().size() == 1,
+            "favorite radio");
+      check(rows->currentItem() &&
+                rows->currentItem()->text(0).contains("Local Radio") &&
+                d->findChild<QComboBox *>("streamGroups")->currentText() ==
+                    "Radio",
+            "preserve station after favorite");
+      d->findChild<QPushButton *>("playChannel")->click();
+    });
+    key(Qt::Key_U, Qt::ControlModifier);
+    check(QTest::qWaitFor(
+              [&] {
+                return get("path") == base + "radio.wav" &&
+                       number("time-pos") > 0.1 &&
+                       w.windowTitle().contains("Local Radio");
+              },
+              4000),
+          "HTTP radio playback");
+    w.load({base + "movie.mp4"});
+    check(QTest::qWaitFor(
+              [&] {
+                return get("path") == base + "movie.mp4" &&
+                       number("dwidth") == 320 && number("time-pos") > 0.1;
+              },
+              4000),
+          "HTTP video playback");
+    check(QSettings().value("recent") == recent,
+          "exclude streams from history");
     w.close();
   }
   mpv_terminate_destroy(h);

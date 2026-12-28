@@ -18,4 +18,4 @@ Bomi test
 00:00:05,000 --> 00:00:10,000
 Druga replika
 SRT
-dbus-run-session --config-file=src/qt6/test-bus.conf -- timeout 45s build/gui/bomi-check "$dir/scan.mp4" "$dir/test.mp4"
+dbus-run-session --config-file=src/qt6/test-bus.conf -- timeout 65s build/gui/bomi-check "$dir/scan.mp4" "$dir/test.mp4"

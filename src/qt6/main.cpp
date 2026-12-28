@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "panel.hpp"
+#include "streams.hpp"
 #include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QQuickItem>
@@ -144,6 +145,10 @@ class Player : public QWidget {
   QString osdMessage;
   void notifyAction(const QList<QByteArray> &args);
   int volumeStep() { return prefs.value("volumeStep", 5).toInt(); }
+  QList<streams::Channel> catalogue;
+  QMap<QString, QString> streamNames;
+  void networkDialog();
+  QString mediaName();
   void menus();
   void blackFrame();
   void subtitleView();
@@ -243,8 +248,18 @@ class Player : public QWidget {
         break;
       if (e->event_id == MPV_EVENT_SEEK && media)
         emit media->Seeked(qint64(number("time-pos") * 1e6));
-      if (e->event_id == MPV_EVENT_PROPERTY_CHANGE)
-        syncList();
+      if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
+        if (e->reply_userdata == 1)
+          syncList();
+        else if (e->reply_userdata == 2 && !idle &&
+                 streams::valid(QUrl(value("path")))) {
+          auto text = mediaName();
+          title->setText(text);
+          setWindowTitle(text + " — Bomi");
+          if (tray)
+            tray->setToolTip(text);
+        }
+      }
       if (e->event_id == MPV_EVENT_COMMAND_REPLY &&
           captures.contains(e->reply_userdata)) {
         auto done = captures.take(e->reply_userdata);
@@ -265,9 +280,7 @@ class Player : public QWidget {
           hideControls.start(prefs.value("cursorDelay", 2200).toInt());
         undo.clear();
         redo.clear();
-        auto s = mpv_get_property_string(h, "media-title");
-        title->setText(QString::fromUtf8(s));
-        mpv_free(s);
+        title->setText(mediaName());
         setWindowTitle(title->text() + " — Bomi");
         if (tray)
           tray->setToolTip(windowTitle());
@@ -332,7 +345,9 @@ class Player : public QWidget {
       seek->setMaximum(dur);
       seek->setValue(t);
     }
-    clock->setText(stamp(t) + " / " + stamp(dur));
+    clock->setText(!idle && dur <= 0 && streams::valid(QUrl(value("path")))
+                       ? "UŽIVO  " + stamp(t)
+                       : stamp(t) + " / " + stamp(dur));
     int paused = 0;
     mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
     bool classic = prefs.value("classic", true).toBool();
@@ -464,11 +479,8 @@ public:
       return b;
     };
     button(top, "Otvori", "Ctrl+O", [this] { choose(); });
-    button(top, "URL", "Otvori mrežnu adresu", [this] {
-      auto url = QInputDialog::getText(this, "Otvori URL", "Adresa").trimmed();
-      if (!url.isEmpty())
-        load({url});
-    });
+    button(top, "Internet", "YouTube, IPTV i radio (Ctrl+U)",
+           [this] { networkDialog(); });
     title->setTextFormat(Qt::PlainText);
     title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     top->addWidget(title, 1);
@@ -544,6 +556,7 @@ public:
     setupPanel();
     restoreGeometry(prefs.value("geometry").toByteArray());
     mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
+    mpv_observe_property(h, 2, "metadata", MPV_FORMAT_NONE);
     menus();
     applySettings();
     if (prefs.contains("tuning"))
@@ -566,6 +579,7 @@ public:
 #include "appearance.inc"
 #include "frames.inc"
 #include "session.inc"
+#include "streams.inc"
 
 #include "controls.inc"
 #include "mpris.inc"
@@ -613,6 +627,7 @@ int main(int argc, char **argv) {
                        testDir.path());
     mpv_set_option_string(h, "ao", "null");
   }
+  streams::configure(h);
   if (mpv_initialize(h) < 0)
     return 1;
 

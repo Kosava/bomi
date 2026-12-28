@@ -82,6 +82,7 @@ void Player::setupWelcome() {
   };
   add("Otvori fajl", &Player::choose)->setObjectName("start");
   add("Fascikla", &Player::openFolder);
+  add("Internet", &Player::networkDialog);
   add("Istorija", &Player::history);
   row->addStretch();
   center->addLayout(row);

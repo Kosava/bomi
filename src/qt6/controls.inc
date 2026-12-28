@@ -22,11 +22,15 @@ void Player::syncList() {
         if (key == "title")
           name = QString::fromUtf8(v.u.string);
       }
+      QUrl url(path);
+      if (streams::valid(url))
+        name = streamNames.value(
+            path, name.isEmpty() || name.contains("://") ? url.host() : name);
       if (name.isEmpty())
         name = QFileInfo(path).fileName();
       auto item = new QListWidgetItem(name.isEmpty() ? path : name, list);
       item->setData(Qt::UserRole, path);
-      item->setToolTip(path);
+      item->setToolTip(streams::valid(url) ? url.host() : path);
     }
   }
   mpv_free_node_contents(&playlist);
@@ -492,11 +496,8 @@ void Player::menus() {
     choose();
   })->setShortcuts({QKeySequence("Ctrl+F"), QKeySequence("Ctrl+O")});
   action(open, "Fascikla…", "Ctrl+G", [this] { openFolder(); });
-  action(open, "Mrežna adresa…", "Ctrl+U", [this] {
-    auto s = QInputDialog::getText(this, "Otvori URL", "Adresa").trimmed();
-    if (!s.isEmpty())
-      load({s});
-  });
+  action(open, "Internet • YouTube, IPTV i radio…", "Ctrl+U",
+         [this] { networkDialog(); });
   for (QString disc : {"dvd", "bd", "cdda"}) {
     action(open, disc == "bd" ? "Blu-ray…" : disc.toUpper() + "…", "",
            [this, disc] {

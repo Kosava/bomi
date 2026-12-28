@@ -115,7 +115,7 @@ QVariantMap Player::metaData() const {
   return {{"mpris:trackid", QVariant::fromValue(QDBusObjectPath(
                                 "/bomi/track/" + QString::number(id)))},
           {"mpris:length", qint64(d->w->number("duration") * 1000000)},
-          {"xesam:title", d->w->value("media-title")}};
+          {"xesam:title", d->w->mediaName()}};
 }
 double Player::volume() const { return d->w->volume->value() / 100.; }
 void Player::setVolume(double v) {

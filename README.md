@@ -19,7 +19,7 @@ makepkg -sif
 
 For a local build without installing the package, use Qt 6.9 or later,
 Qt Quick Widgets, Qt DBus, Qt Network, libmpv 2.6 or later, FFmpeg, CMake,
-Ninja, pkgconf and a C++20 compiler.
+Ninja, pkgconf and a C++20 compiler. Install yt-dlp for YouTube playback.
 
 ```sh
 cmake -S . -B build/qt6 -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -29,7 +29,7 @@ cmake --build build/qt6
 
 Run `bash src/qt6/check.sh` in a graphical session for the interactive
 playback tests. These use temporary settings and generated test media.
-The tests briefly switch the player to full screen.
+The tests briefly switch the player to full screen and serve test media over loopback HTTP.
 
 ## Original Bomi documentation (legacy Qt 5 build)
 
