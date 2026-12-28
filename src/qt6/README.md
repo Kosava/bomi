@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-9-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-10-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -163,3 +163,21 @@ pisanja, Bomi šalje otisak fajla i jezik. Svako preuzimanje koristi kvotu.
 Prihvata samo rezultat u jednom fajlu za koji servis potvrdi podudaranje
 otiska i jezika. Čuva ga kao Film.sr.srt uz video bez zamene postojećeg
 fajla. Ako nema podudaranja, probaj ručnu pretragu preko Ctrl+Shift+F.
+
+## Revizija 10
+
+U Podešavanja (P) → Video ostavi hardversko dekodiranje na auto-safe
+za automatski izbor. Ako video zastajkuje, probaj auto-copy ili vaapi-copy
+na AMD i Intel karticama. Opcija no bira softversko dekodiranje.
+
+Dugmad Brzo, Uravnoteženo i Kvalitet popunjavaju tri polja za skaliranje.
+Možeš ih zasebno izmeniti pre potvrde. Za zahtevne 4K snimke probaj Brzo
+ako broj ispuštenih kadrova raste.
+
+Za SDR monitor možeš izabrati SDR • BT.709 / BT.1886 i mapiranje tonova
+bt.2390. Izbor izlaza važi i za SDR video. Ostavi vršnu svetlinu na auto
+ako ne znaš vrednost za monitor. Ovo podešava obradu slike u mpv-u.
+Bomi ne uključuje sistemski HDR režim monitora.
+
+Tab prikazuje rezoluciju, ulazni format i oznake PQ ili HLG kad postoje,
+aktivan dekoder, podešavanja izlaza i broj ispuštenih kadrova.

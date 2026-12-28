@@ -7,7 +7,7 @@ int main(int argc, char **argv) {
   QApplication app(argc, argv);
   std::setlocale(LC_NUMERIC, "C");
   QTemporaryDir tmp;
-  if (!tmp.isValid() || argc != 3)
+  if (!tmp.isValid() || (argc != 3 && argc != 4))
     return 2;
   QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, tmp.path());
   app.setApplicationName("BomiTest");
@@ -324,6 +324,15 @@ int main(int argc, char **argv) {
       check(tabs && tabs->count() == 7, "settings tabs");
       if (!d)
         return;
+      auto preset = d->findChild<QPushButton *>("qualityPreset");
+      if (preset)
+        preset->click();
+      auto mapping = d->findChild<QComboBox *>("tone-mapping");
+      if (mapping)
+        mapping->setCurrentText("bt.2390");
+      auto target = d->findChild<QComboBox *>("hdrTarget");
+      if (target)
+        target->setCurrentIndex(1);
       auto edits = d->findChildren<QKeySequenceEdit *>();
       check(edits.size() > 40, "shortcut editor");
       for (auto edit : edits)
@@ -414,6 +423,12 @@ int main(int argc, char **argv) {
       mpv_free(ptr);
       return s;
     };
+    check(get("scale") == "ewa_lanczossharp" && get("dscale") == "spline36" &&
+              get("cscale") == "spline36",
+          "quality preset applied");
+    check(get("tone-mapping") == "bt.2390" && get("target-trc") == "bt.1886" &&
+              get("target-prim") == "bt.709",
+          "SDR output applied");
     check(get("ytdl") == "yes", "mpv ytdl hook option");
     QFile fixture(argv[1]);
     check(fixture.open(QIODevice::ReadOnly), "HTTP fixture");
@@ -589,6 +604,31 @@ int main(int argc, char **argv) {
           "HTTP video playback");
     check(QSettings().value("recent") == recent,
           "exclude streams from history");
+    if (argc == 4) {
+      w.load({argv[3]});
+      check(QTest::qWaitFor(
+                [&] {
+                  return number("video-params/w") == 3840 &&
+                         number("video-params/h") == 2160 &&
+                         number("time-pos") > 0.15;
+                },
+                6000),
+            "4K HEVC playback");
+      qInfo() << "4K" << get("hwdec-current") << get("video-params/pixelformat")
+              << get("video-params/gamma") << get("video-params/primaries");
+      check(get("video-params/gamma") == "pq" &&
+                get("video-params/primaries") == "bt.2020",
+            "PQ BT.2020 input");
+      QTimer::singleShot(200, &w, [&] {
+        auto box =
+            qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        check(box && box->text().contains("HDR PQ"),
+              "HDR playback information");
+        if (box)
+          box->accept();
+      });
+      key(Qt::Key_Tab);
+    }
     w.close();
   }
   mpv_terminate_destroy(h);

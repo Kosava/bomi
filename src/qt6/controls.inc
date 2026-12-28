@@ -85,11 +85,39 @@ void Player::openFolder() {
 }
 void Player::showInfo() {
   QString text;
-  for (auto k :
-       {"media-title", "path", "file-format", "duration", "video-codec",
-        "video-params/w", "video-params/h", "container-fps", "hwdec-current",
-        "audio-codec", "audio-params/samplerate", "audio-params/channels",
-        "current-ao", "frame-drop-count", "mpv-version", "ffmpeg-version"}) {
+  if (number("video-params/w") > 0) {
+    auto gamma = value("video-params/gamma");
+    auto hw = value("hwdec-current");
+    auto mode = gamma == "pq" ? "HDR PQ" : gamma == "hlg" ? "HDR HLG" : "Video";
+    text = QString("%1 × %2 • %3 • %4\nDekodiranje • %5\n")
+               .arg(value("video-params/w"), value("video-params/h"), mode,
+                    value("video-params/primaries"),
+                    hw.isEmpty() || hw == "no" ? "CPU" : hw);
+  }
+  for (auto k : {"media-title",
+                 "path",
+                 "file-format",
+                 "duration",
+                 "video-codec",
+                 "video-params/pixelformat",
+                 "video-params/hw-pixelformat",
+                 "video-params/gamma",
+                 "container-fps",
+                 "hwdec",
+                 "hwdec-current",
+                 "tone-mapping",
+                 "target-trc",
+                 "target-peak",
+                 "scale",
+                 "dscale",
+                 "decoder-frame-drop-count",
+                 "audio-codec",
+                 "audio-params/samplerate",
+                 "audio-params/channels",
+                 "current-ao",
+                 "frame-drop-count",
+                 "mpv-version",
+                 "ffmpeg-version"}) {
     auto v = value(k);
     if (!v.isEmpty())
       text += QString(k) + "   " + v + "\n";
@@ -135,6 +163,10 @@ void Player::applySettings() {
                    "audio-channels",
                    "audio-pitch-correction",
                    "audio-normalize-downmix",
+                   "tone-mapping",
+                   "target-peak",
+                   "target-prim",
+                   "target-trc",
                    "scale",
                    "dscale",
                    "cscale",
@@ -195,11 +227,13 @@ void Player::settings() {
   auto field = [&](QString k, QString label, QStringList options,
                    bool edit = false) {
     auto c = new QComboBox;
+    c->setObjectName(k);
     c->setEditable(edit);
     c->addItems(options);
     c->setCurrentText(prefs.value(k, options.first()).toString());
     form->addRow(label, c);
     save << [this, c, k] { prefs.setValue(k, c->currentText()); };
+    return c;
   };
   field("autoList", "Automatska lista", {"Epizode", "Fascikla", "Isključeno"});
   field("panel", "Traka za reprodukciju",
@@ -209,13 +243,52 @@ void Player::settings() {
         {"classic", "Breeze", "Breeze Dark", "Faenza-Zukitwo"});
   form = page("Video");
   field("hwdec", "Hardversko dekodiranje",
-        {"auto-safe", "no", "auto-copy", "vaapi", "nvdec"});
-  field("scale", "Uvećanje slike",
-        {"bilinear", "bicubic", "lanczos", "ewa_lanczossharp", "spline36"});
-  field("dscale", "Smanjenje slike",
-        {"bilinear", "bicubic", "lanczos", "mitchell", "spline36"});
-  field("cscale", "Uvećanje hrome",
-        {"bilinear", "bicubic", "lanczos", "spline36"});
+        {"auto-safe", "auto-copy", "vaapi", "vaapi-copy", "nvdec", "nvdec-copy",
+         "no"});
+  auto profiles = new QHBoxLayout;
+  form->addRow("Skaliranje", profiles);
+  auto up =
+      field("scale", "Uvećanje slike",
+            {"lanczos", "bilinear", "bicubic", "ewa_lanczossharp", "spline36"});
+  auto down = field(
+      "dscale", "Smanjenje slike",
+      {"hermite", "bilinear", "bicubic", "lanczos", "mitchell", "spline36"});
+  auto chroma = field("cscale", "Uvećanje hrome",
+                      {"bilinear", "bicubic", "lanczos", "spline36"});
+  auto preset = [&](QString name, QString u, QString d, QString c) {
+    auto button = new QPushButton(name);
+    button->setAutoDefault(false);
+    profiles->addWidget(button);
+    connect(button, &QPushButton::clicked, &dialog, [=] {
+      up->setCurrentText(u);
+      down->setCurrentText(d);
+      chroma->setCurrentText(c);
+    });
+    return button;
+  };
+  preset("Brzo", "bilinear", "bilinear", "bilinear");
+  preset("Uravnoteženo", "lanczos", "hermite", "bilinear");
+  preset("Kvalitet", "ewa_lanczossharp", "spline36", "spline36")
+      ->setObjectName("qualityPreset");
+  auto target = new QComboBox;
+  target->setObjectName("hdrTarget");
+  target->addItems({"Automatski (mpv)", "SDR • BT.709 / BT.1886"});
+  target->setCurrentIndex(prefs.value("target-trc") == "bt.1886" ? 1 : 0);
+  form->addRow("Prikaz HDR videa", target);
+  save << [this, target] {
+    bool sdr = target->currentIndex() == 1;
+    prefs.setValue("target-trc", sdr ? "bt.1886" : "auto");
+    prefs.setValue("target-prim", sdr ? "bt.709" : "auto");
+  };
+  field("tone-mapping", "Mapiranje tonova",
+        {"auto", "bt.2390", "mobius", "reinhard", "hable", "clip"});
+  field("target-peak", "Vršna svetlina ekrana (nit)",
+        {"auto", "100", "150", "203", "250", "300", "400", "600", "1000"});
+  auto note = new QLabel(
+      "Za 4K počni sa auto-safe. Taster Tab prikazuje aktivni dekoder. SDR "
+      "izlaz važi za sve snimke i ne uključuje HDR režim monitora.");
+  note->setWordWrap(true);
+  form->addRow(note);
   field("dither-depth", "Dubina boje", {"auto", "no", "8", "10", "12", "16"});
   field("deinterlace", "Uklanjanje preplitanja", {"no", "auto", "yes"});
   field("video-unscaled", "Prirodna veličina", {"no", "yes", "downscale-big"});
