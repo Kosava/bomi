@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-13-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-14-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -234,3 +234,24 @@ Ctrl+Shift+T menja način raspoređivanja šuma pri smanjenju dubine boje
 (fruit, ordered, no). Ctrl+Alt+T menja dubinu boje, a Ctrl+T i dalje otvara
 skok na vreme. Video → Filteri → Isključi sve filtere slike uklanja efekte
 dodate kroz taj meni.
+
+## Revizija 14
+
+Komanda `bomi --version` prikazuje oznaku paketa i verzije biblioteka.
+Za lokalni CMake build podrazumevana oznaka je qt6-dev. Pokreni
+`bomi --help` za pregled opcija. Obe komande rade i bez grafičke sesije.
+Paket sadrži ovo uputstvo u /usr/share/doc/bomi/README.md.
+
+Alatke → Zatvori posle poslednjeg fajla čeka završetak liste i upisuje
+oznaku gledanja pre zatvaranja. Opcija važi samo za tekuću sesiju.
+
+Za proveru paketa pokreni `makepkg -s` iz arch. Proveravaju se oznaka
+izdanja, pomoć i desktop datoteka. Grafičke provere pokreni posebno,
+iz korena projekta, pomoću `bash src/qt6/check.sh`.
+
+### Opseg provere
+
+Automatski testovi koriste lokalne snimke i testni HTTP server.
+Pristup pravom OpenSubtitles nalogu, YouTube uživo, fizički DVD i Blu-ray
+diskovi i izvorni HDR izlaz zahtevaju posebnu proveru. Qt 6 izdanje ne
+učitava stare Qt 5 teme direktno i ne prenosi staru bazu istorije.

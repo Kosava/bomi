@@ -801,6 +801,30 @@ int main(int argc, char **argv) {
               [&] { return get("path") == episode && number("time-pos") >= 5; },
               4000),
           "resume from library");
+    check(trigger("Alatke", "Zatvori posle poslednjeg fajla"),
+          "enable playlist auto-exit");
+    auto part1 = tmp.filePath("Prvi deo.mp4"),
+         part2 = tmp.filePath("Drugi deo.mp4");
+    QFile::copy(argv[2], part1);
+    QFile::copy(argv[2], part2);
+    w.load({part1, part2});
+    check(QTest::qWaitFor(
+              [&] { return get("path") == part1 && number("time-pos") > 0; },
+              3500),
+          "first item starts");
+    check(QTest::qWaitFor(
+              [&] { return get("path") == part2 && number("time-pos") > 0; },
+              5000) &&
+              w.isVisible(),
+          "keep window open between playlist items");
+    check(QTest::qWaitFor([&] { return !w.isVisible(); }, 5000),
+          "close after final item");
+    auto finalId =
+        QCryptographicHash::hash(part2.toUtf8(), QCryptographicHash::Sha256)
+            .toHex();
+    check(QSettings().value("watched/" + finalId).toBool() &&
+              !QSettings().contains("positions/" + finalId),
+          "save completion before closing");
     w.close();
   }
   mpv_terminate_destroy(h);

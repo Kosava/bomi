@@ -951,6 +951,7 @@ void Player::menus() {
   action(tools, "Podešavanja…", "P", [this] { settings(); });
   action(tools, "Zatvori posle poslednjeg fajla", "", [this](bool checked) {
     autoExit = checked;
+    waitingForIdle = false;
   })->setCheckable(true);
   auto window = bar->addMenu("Prozor");
   auto overlay = action(window, "Plutajuće kontrole", "Ctrl+Shift+L",
@@ -1013,7 +1014,8 @@ void Player::menus() {
   action(help, "O programu Bomi…", "", [this] {
     QMessageBox::about(
         this, "O programu Bomi",
-        QString("Bomi • Qt 6\n\n%1\nFFmpeg %2\nQt %3\n\nGNU GPL v2 ili novija")
+        QString("Bomi " BOMI_VERSION
+                " • Qt 6\n\n%1\nFFmpeg %2\nQt %3\n\nGNU GPL v2 ili novija")
             .arg(value("mpv-version"), value("ffmpeg-version"), qVersion()));
   });
   for (auto a : actions()) {

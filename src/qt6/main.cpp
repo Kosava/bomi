@@ -10,6 +10,7 @@
 #include <QtNetwork>
 #include <QtWidgets>
 #include <clocale>
+#include <memory>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 
@@ -139,7 +140,7 @@ class Player : public QWidget {
   void showPanel(bool visible, bool animate = true);
   QTimer hideControls;
   int playing = -1;
-  bool idle = true, autoExit = false;
+  bool idle = true, autoExit = false, waitingForIdle = false;
   QStackedLayout *panels = new QStackedLayout;
   QQuickWidget *quick = nullptr;
   void switchPanel(QString theme);
@@ -303,6 +304,8 @@ class Player : public QWidget {
         title->setText(QString("Komanda nije uspela • %1")
                            .arg(mpv_error_string(e->error)));
 
+      if (e->event_id == MPV_EVENT_START_FILE)
+        waitingForIdle = false;
       if (e->event_id == MPV_EVENT_START_FILE ||
           e->event_id == MPV_EVENT_END_FILE)
         ++subtitleGeneration;
@@ -349,9 +352,7 @@ class Player : public QWidget {
       }
       if (e->event_id == MPV_EVENT_END_FILE) {
         auto end = static_cast<mpv_event_end_file *>(e->data);
-        if (autoExit && end->reason == MPV_END_FILE_REASON_EOF &&
-            value("idle-active") == "yes")
-          close();
+        waitingForIdle = autoExit && end->reason == MPV_END_FILE_REASON_EOF;
         remember(end->reason == MPV_END_FILE_REASON_EOF);
         current.clear();
         idle = true;
@@ -364,6 +365,12 @@ class Player : public QWidget {
           title->setText(QString("Greška pri otvaranju • %1")
                              .arg(mpv_error_string(end->error)));
       }
+    }
+    // mpv can become idle after END_FILE. Drain any following START_FILE first.
+    if (waitingForIdle && autoExit && value("idle-active") == "yes") {
+      waitingForIdle = false;
+      close();
+      return;
     }
     int pos = number("playlist-pos", -1);
     if (pos != playing) {
@@ -511,6 +518,7 @@ public:
     }
     captureTracks();
     remember();
+    waitingForIdle = false;
     // Load the requested episode first to avoid playback of earlier episodes.
     command({"loadfile", paths[selected].toUtf8(), "replace"});
     for (int i = 0; i < paths.size(); ++i)
@@ -663,12 +671,25 @@ public:
 #include "tuning.inc"
 
 int main(int argc, char **argv) {
+  if (argc == 2 &&
+      (QByteArray(argv[1]) == "--help" || QByteArray(argv[1]) == "-h")) {
+    puts("Bomi " BOMI_VERSION "\n"
+         "Upotreba: bomi [opcije] [fajl, fascikla ili URL ...]\n"
+         "  --open        Otvori medije\n"
+         "  --enqueue     Dodaj na listu reprodukcije\n"
+         "  --new-window  Pokreni zaseban prozor\n"
+         "  --wake        Prikaži postojeći prozor\n"
+         "  --version     Prikaži verzije programa i biblioteka\n"
+         "  -h, --help    Prikaži ovu pomoć");
+    return 0;
+  }
   if (argc == 2 && QByteArray(argv[1]) == "--version")
     qputenv("QT_QPA_PLATFORM", "offscreen");
   QApplication app(argc, argv);
   std::setlocale(LC_NUMERIC, "C");
   app.setOrganizationName("bomi");
   app.setApplicationName("bomi");
+  app.setApplicationVersion(BOMI_VERSION);
   app.setDesktopFileName("bomi");
   auto args = app.arguments().mid(1);
   bool test = args.value(0) == "--test-playback";
@@ -694,18 +715,26 @@ int main(int argc, char **argv) {
   mpv_set_option_string(
       h, "reset-on-next-file",
       "audio-delay,sub-delay,aid,sid,sub-visibility,video-crop");
-  QTemporaryDir testDir;
+  std::unique_ptr<QTemporaryDir> testDir;
   if (test) {
+    testDir = std::make_unique<QTemporaryDir>();
+    if (!testDir->isValid()) {
+      mpv_destroy(h);
+      return 1;
+    }
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
-                       testDir.path());
+                       testDir->path());
     mpv_set_option_string(h, "ao", "null");
   }
   streams::configure(h);
-  if (mpv_initialize(h) < 0)
+  if (mpv_initialize(h) < 0) {
+    mpv_destroy(h);
     return 1;
+  }
 
   int result = 0;
   if (version) {
+    puts("Bomi " BOMI_VERSION);
     for (auto key : {"mpv-version", "ffmpeg-version"}) {
       auto s = mpv_get_property_string(h, key);
       printf("%s %s\n", key, s ? s : "?");

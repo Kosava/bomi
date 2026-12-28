@@ -18,7 +18,7 @@ makepkg -sif
 ```
 
 For a local build without installing the package, use Qt 6.9 or later,
-Qt Quick Widgets, Qt DBus, Qt Network, libmpv 2.6 or later, FFmpeg, CMake,
+Qt Quick Widgets, Qt DBus, Qt Network, Qt Concurrent, libmpv 2.6 or later, FFmpeg, CMake,
 Ninja, pkgconf and a C++20 compiler. Install yt-dlp for YouTube playback.
 
 ```sh
