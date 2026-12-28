@@ -84,7 +84,8 @@ void Player::library() {
   search.setPlaceholderText("Pretraži naslov ili sezonu");
   filter.setObjectName("libraryFilter");
   order.setObjectName("libraryOrder");
-  filter.addItems({"Sve", "Nastavi gledanje", "Odgledano", "Neodgledano"});
+  filter.addItems(
+      {"Sve", "Nastavi gledanje", "Odgledano", "Neodgledano", "Omiljeni"});
   order.addItems({"Naslov A–Ž", "Naslov Ž–A", "Poslednja izmena"});
   filters.addWidget(&search, 1);
   filters.addWidget(&filter);
@@ -119,6 +120,10 @@ void Player::library() {
   for (auto button : {&add, &remove, &refreshList, &mark, &start})
     button->setAutoDefault(false);
   footer.addWidget(&status, 1);
+  QPushButton favorite("☆");
+  favorite.setAutoDefault(false);
+  favorite.setObjectName("libraryFavorite");
+  footer.addWidget(&favorite);
   footer.addWidget(&mark);
   footer.addWidget(&start);
   layout.addLayout(&footer);
@@ -131,6 +136,10 @@ void Player::library() {
   auto updatePreview = [&] {
     auto path = selected();
     start.setEnabled(!path.isEmpty());
+    favorite.setEnabled(!path.isEmpty());
+    auto saved = prefs.value("favoriteFiles").toStringList().contains(path);
+    favorite.setText(saved ? "★" : "☆");
+    favorite.setToolTip(saved ? "Ukloni iz omiljenih" : "Dodaj u omiljene");
     mark.setEnabled(!path.isEmpty());
     mark.setText(prefs.value(watchedKey(path)).toBool()
                      ? "Označi kao neodgledano"
@@ -152,6 +161,7 @@ void Player::library() {
     QTreeWidgetItem *first = nullptr, *restore = nullptr;
     int count = 0;
     auto query = search.text().trimmed();
+    auto favorites = prefs.value("favoriteFiles").toStringList();
     for (const auto &file : std::as_const(files)) {
       if (!(file.name + " " + file.group).contains(query, Qt::CaseInsensitive))
         continue;
@@ -159,7 +169,8 @@ void Player::library() {
       auto pos = prefs.value(positionKey(file.path)).toInt();
       int mode = filter.currentIndex();
       if ((mode == 1 && pos <= 0) || (mode == 2 && !watched) ||
-          (mode == 3 && watched))
+          (mode == 3 && watched) ||
+          (mode == 4 && !favorites.contains(file.path)))
         continue;
       auto parent = rows.invisibleRootItem();
       if (!file.group.isEmpty()) {
@@ -209,7 +220,7 @@ void Player::library() {
     prefs.setValue("libraryFolders", paths);
     for (QWidget *widget :
          QList<QWidget *>{&add, &remove, &refreshList, &search, &order, &filter,
-                          &rows, &mark, &start})
+                          &rows, &mark, &favorite, &start})
       widget->setEnabled(false);
     status.setText("Skeniram fascikle…");
     watcher.setFuture(QtConcurrent::run(library::scan, paths));
@@ -244,6 +255,10 @@ void Player::library() {
   connect(&filter, &QComboBox::currentIndexChanged, &dialog, display);
   connect(&search, &QLineEdit::textChanged, &dialog, display);
   connect(&rows, &QTreeWidget::currentItemChanged, &dialog, updatePreview);
+  connect(&favorite, &QPushButton::clicked, &dialog, [&] {
+    toggleFavorite(selected());
+    display();
+  });
   connect(&mark, &QPushButton::clicked, &dialog, [&] {
     auto path = selected();
     if (path.isEmpty())

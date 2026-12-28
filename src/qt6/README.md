@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-12-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-13-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -213,3 +213,24 @@ Pomeri miš preko videa za pauzu, nastavak, premotavanje, isključivanje
 zvuka i izbor režima prozora. Ctrl+P, Esc ili dugme ↩ vraćaju glavni
 prozor. F ili dvoklik otvaraju ceo ekran. U celom ekranu pomeri miš
 za dugmad PiP i ↩ u gornjem desnom uglu.
+
+## Revizija 13
+
+F1 otvara pretragu aktivnih prečica po imenu komande ili kombinaciji
+tastera. U meniju Pomoć → O programu prikazane su verzije Qt, mpv i FFmpeg.
+
+Ctrl+R ponovo učitava izabrani izgled i traku za reprodukciju.
+Taster ` prilagođava sliku na približno 15% površine dostupnog ekrana,
+uz ograničenja veličine prozora. Ctrl+Alt+M minimizuje plejer. Meni
+Prozor nudi i maksimizovanje i povratak na prethodnu veličinu.
+
+Ctrl+Shift+B dodaje ili uklanja trenutni lokalni fajl iz omiljenih.
+Alatke → Omiljeni fajlovi čuva putanje nezavisno od istorije. Uklanjanje
+sa tog spiska ne briše fajl. U biblioteci Ctrl+L koristi zvezdicu i filter
+Omiljeni za fajlove unutar skeniranih fascikli.
+
+Meni Video nudi zasebna podešavanja kvaliteta uvećanja i smanjenja.
+Ctrl+Shift+T menja način raspoređivanja šuma pri smanjenju dubine boje
+(fruit, ordered, no). Ctrl+Alt+T menja dubinu boje, a Ctrl+T i dalje otvara
+skok na vreme. Video → Filteri → Isključi sve filtere slike uklanja efekte
+dodate kroz taj meni.

@@ -197,6 +197,11 @@ class Player : public QWidget {
   void settings();
   void applySettings();
   void history();
+  void shortcutHelp();
+  void resizeVideo(int factor);
+  void toggleFavorite(QString path);
+  void favoriteMenu(QMenu *menu);
+  void reloadPanel();
   void library();
   QString watchedKey(QString path) {
     return "watched/" + positionKey(path).section('/', 1);
@@ -646,6 +651,7 @@ public:
 #include "session.inc"
 #include "streams.inc"
 
+#include "classic.inc"
 #include "controls.inc"
 #include "library.inc"
 #include "mpris.inc"

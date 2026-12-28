@@ -111,6 +111,13 @@ int main(int argc, char **argv) {
     check(number("brightness") == 2, "redo");
     key(Qt::Key_O);
     check(number("brightness") == 0, "reset");
+    auto get = [&](const char *name) {
+      auto ptr = mpv_get_property_string(h, name);
+      auto s = QString::fromUtf8(ptr);
+      mpv_free(ptr);
+      return s;
+    };
+
     auto trigger = [&](QString group, QString label) {
       for (auto menu : w.findChildren<QMenu *>())
         if (menu->title() == group)
@@ -122,6 +129,26 @@ int main(int argc, char **argv) {
             }
       return false;
     };
+    auto original = w.geometry();
+    key(Qt::Key_QuoteLeft);
+    check(w.screen()->availableGeometry().contains(w.geometry()) &&
+              w.size() != original.size(),
+          "proper size");
+    w.setGeometry(original);
+    QTest::qWait(200);
+    key(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    check(get("dither") == "ordered", "dither method shortcut");
+    check(trigger("Filteri", "Ogledalo") && get("vf").contains("bomi_hflip"),
+          "labelled mirror filter");
+    check(trigger("Filteri", "Isključi sve filtere slike") &&
+              !get("vf").contains("bomi_hflip"),
+          "disable video filters");
+    key(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+    check(QSettings().value("favoriteFiles").toStringList().contains(argv[1]),
+          "favorite shortcut");
+    key(Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+    check(QSettings().value("favoriteFiles").toStringList().isEmpty(),
+          "unfavorite shortcut");
     check(trigger("Isecanje kadra", "4:3") && number("dwidth") == 240,
           "crop 4:3");
     check(trigger("Isecanje kadra", "Izvorni kadar") && number("dwidth") == 320,
@@ -346,6 +373,11 @@ int main(int argc, char **argv) {
         if (a->text() == theme)
           a->trigger();
       QTest::qWait(350);
+      if (theme == "modern") {
+        QPointer<QQuickWidget> old = w.findChild<QQuickWidget *>();
+        key(Qt::Key_R, Qt::ControlModifier);
+        check(!old && w.findChild<QQuickWidget *>(), "reload QML skin");
+      }
       auto quick = w.findChild<QQuickWidget *>();
       bool ready = quick && quick->status() == QQuickWidget::Ready;
       if (ready && theme != "Standard") {
@@ -399,6 +431,22 @@ int main(int argc, char **argv) {
     QTest::qWait(350);
     key(Qt::Key_F8);
     check(number("brightness") == 2, "custom shortcut");
+    QTimer::singleShot(200, &w, [&] {
+      auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      auto rows = d ? d->findChild<QTreeWidget *>() : nullptr;
+      auto search = d ? d->findChild<QLineEdit *>() : nullptr;
+      if (search)
+        search->setText("F8");
+      int shown = 0;
+      if (rows)
+        for (int i = 0; i < rows->topLevelItemCount(); ++i)
+          if (!rows->topLevelItem(i)->isHidden())
+            ++shown;
+      check(shown == 1, "shortcut help finds custom key");
+      if (d)
+        d->reject();
+    });
+    key(Qt::Key_F1);
     QTimer::singleShot(300, &w, [&] {
       auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
       check(d && d->windowTitle().contains("OpenSubtitles"), "online dialog");
@@ -414,7 +462,7 @@ int main(int argc, char **argv) {
     w.load({argv[1]});
     QTest::qWait(1100);
     check(before > 3 && number("time-pos") >= before - 0.25, "resume");
-    w.showMinimized();
+    key(Qt::Key_M, Qt::ControlModifier | Qt::AltModifier);
     QTest::qWait(450);
     mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
     check(paused, "pause minimized");
@@ -468,12 +516,6 @@ int main(int argc, char **argv) {
               !streams::youtube("notyoutube.com") &&
               streams::format("720").contains("height<=720"),
           "YouTube URL and quality");
-    auto get = [&](const char *name) {
-      auto ptr = mpv_get_property_string(h, name);
-      auto s = QString::fromUtf8(ptr);
-      mpv_free(ptr);
-      return s;
-    };
     check(get("scale") == "ewa_lanczossharp" && get("dscale") == "spline36" &&
               get("cscale") == "spline36",
           "quality preset applied");
@@ -554,7 +596,6 @@ int main(int argc, char **argv) {
       auto path = tmp.filePath(name + ".mp4");
       QFile::copy(argv[1], path);
       w.load({path});
-      QTest::qWait(1050);
     };
     QDir(tmp.path()).mkdir("Subs");
     QFile side(tmp.filePath("Subs/Local.srp.srt"));
@@ -562,14 +603,21 @@ int main(int argc, char **argv) {
     side.write(srt);
     side.close();
     openCopy("Local");
-    check(network.calls.isEmpty() && get("current-tracks/sub/external-filename")
-                                         .endsWith("Local.srp.srt"),
+    bool localLoaded = QTest::qWaitFor(
+        [&] {
+          return get("current-tracks/sub/external-filename") == side.fileName();
+        },
+        3500);
+    check(localLoaded && network.calls.isEmpty(),
           "local subtitles before network");
     hold = true;
     openCopy("Delayed");
+    bool received = QTest::qWaitFor([&] { return !held.isNull(); }, 3500);
     w.load({argv[1]});
-    QTest::qWait(650);
-    bool received = !held.isNull();
+    check(QTest::qWaitFor(
+              [&] { return get("path") == argv[1] && number("time-pos") >= 0; },
+              3500),
+          "switch media before delayed reply");
     if (held) {
       held->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                   QByteArray::number(hits.size()) + "\r\n\r\n" + hits);
@@ -713,6 +761,18 @@ int main(int argc, char **argv) {
       check(tree->topLevelItemCount() == 1 && poster &&
                 !poster->pixmap().isNull(),
             "recursive scan, deduplication and local poster");
+      auto favorite = d->findChild<QPushButton *>("libraryFavorite");
+      favorite->click();
+      search->clear();
+      filter->setCurrentIndex(4);
+      check(tree->topLevelItemCount() == 1 && tree->currentItem() &&
+                tree->currentItem()->text(0) == "Movie",
+            "library favorites");
+      favorite->click();
+      check(tree->topLevelItemCount() == 0 && !favorite->isEnabled(),
+            "remove library favorite");
+      filter->setCurrentIndex(0);
+      search->setText("movie");
       d->findChild<QPushButton *>("libraryMark")->click();
       search->clear();
       filter->setCurrentIndex(2);

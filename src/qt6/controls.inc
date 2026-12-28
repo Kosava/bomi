@@ -173,6 +173,9 @@ void Player::applySettings() {
                    "dscale",
                    "cscale",
                    "dither-depth",
+                   "dither",
+                   "sigmoid-upscaling",
+                   "correct-downscaling",
                    "deinterlace",
                    "video-unscaled",
                    "osd-align-x",
@@ -291,6 +294,10 @@ void Player::settings() {
       "izlaz važi za sve snimke i ne uključuje HDR režim monitora.");
   note->setWordWrap(true);
   form->addRow(note);
+  field("dither", "Raspoređivanje šuma (dithering)",
+        {"fruit", "ordered", "no"});
+  field("sigmoid-upscaling", "Kvalitetnije uvećanje", {"yes", "no"});
+  field("correct-downscaling", "Kvalitetnije smanjenje", {"yes", "no"});
   field("dither-depth", "Dubina boje", {"auto", "no", "8", "10", "12", "16"});
   field("deinterlace", "Uklanjanje preplitanja", {"no", "auto", "yes"});
   field("video-unscaled", "Prirodna veličina", {"no", "yes", "downscale-big"});
@@ -755,6 +762,25 @@ void Player::menus() {
     cmd(align, name, "", {"set", axis, amount});
   cmd(v, "Promeni dubinu boje", "Ctrl+Alt+T",
       {"cycle-values", "dither-depth", "auto", "8", "10", "no"});
+  auto quality = v->addMenu("Kvalitet skaliranja");
+  for (auto [label, opt] :
+       {std::pair{"Kvalitetnije uvećanje", "sigmoid-upscaling"},
+        {"Kvalitetnije smanjenje", "correct-downscaling"}}) {
+    auto a = quality->addAction(label, this, [this, opt](bool on) {
+      auto setting = on ? "yes" : "no";
+      prefs.setValue(opt, setting);
+      command({"set", opt, setting});
+    });
+    a->setCheckable(true);
+    connect(quality, &QMenu::aboutToShow, a,
+            [this, a, opt] { a->setChecked(value(opt) == "yes"); });
+  }
+  action(v, "Promeni dithering", "Ctrl+Shift+T", [this] {
+    QStringList modes{"fruit", "ordered", "no"};
+    auto next = modes[(modes.indexOf(value("dither")) + 1) % modes.size()];
+    prefs.setValue("dither", next);
+    command({"set", "dither", next.toUtf8()});
+  });
   choices(v, "Rotacija", "video-rotate", {"0", "90", "180", "270"});
   choices(v, "Interpolacija", "scale",
           {"bilinear", "bicubic", "lanczos", "ewa_lanczossharp", "spline36"});
@@ -785,13 +811,38 @@ void Player::menus() {
       command({"set", k, "0"});
   });
   auto filters = v->addMenu("Filteri");
+  QList<QAction *> effects;
   for (auto [name, filter] : {std::pair{"Ogledalo", "hflip"},
                               {"Vertikalno okretanje", "vflip"},
                               {"Negativ", "negate"},
                               {"Crno-belo", "format=fmt=gray"},
                               {"Oštrenje", "unsharp"},
-                              {"Uklanjanje šuma", "hqdn3d"}})
-    cmd(filters, name, "", {"vf", "toggle", filter})->setCheckable(true);
+                              {"Uklanjanje šuma", "hqdn3d"}}) {
+    QByteArray tag = "@bomi_" + QByteArray(filter).split('=').first();
+    auto a = filters->addAction(name, this, [this, tag, filter](bool on) {
+      if (on)
+        command({"vf", "add", tag + ":" + filter});
+      else
+        command({"vf", "remove", tag});
+    });
+    a->setCheckable(true);
+    a->setData(tag);
+    effects << a;
+  }
+  auto syncEffects = [this, effects] {
+    auto chain = value("vf");
+    for (auto a : effects)
+      a->setChecked(chain.contains(a->data().toString() + ":"));
+  };
+  connect(filters, &QMenu::aboutToShow, this, syncEffects);
+  filters->addSeparator();
+  filters->addAction("Isključi sve filtere slike", this,
+                     [effects, syncEffects] {
+                       syncEffects();
+                       for (auto a : effects)
+                         if (a->isChecked())
+                           a->trigger();
+                     });
   auto audio = bar->addMenu("Zvuk");
   action(audio, "Ekvilajzer…", "Ctrl+E", [this] { tuningDialog(true); });
   tracks(audio->addMenu("Zapis"), "audio", "aid");
@@ -887,6 +938,14 @@ void Player::menus() {
          [this] { restore(redo, undo); });
   action(tools, "Pregled titla…", "Shift+V", [this] { subtitleView(); });
   action(tools, "Biblioteka…", "Ctrl+L", [this] { library(); });
+  auto favorites = tools->addMenu("Omiljeni fajlovi");
+  connect(favorites, &QMenu::aboutToShow, this,
+          [this, favorites] { favoriteMenu(favorites); });
+  action(tools, "Dodaj ili ukloni iz omiljenih", "Ctrl+Shift+B", [this] {
+    if (!idle)
+      toggleFavorite(value("path"));
+  });
+  action(tools, "Ponovo učitaj izgled", "Ctrl+R", [this] { reloadPanel(); });
   action(tools, "Istorija…", "C", [this] { history(); });
   action(tools, "Podaci o reprodukciji…", "Tab", [this] { showInfo(); });
   action(tools, "Podešavanja…", "P", [this] { settings(); });
@@ -936,16 +995,27 @@ void Player::menus() {
     show();
   });
   topAction->setCheckable(true);
+  action(window, "Prilagodi veličinu", "`", [this] { resizeVideo(0); });
   for (int i = 1; i <= 4; ++i)
-    action(window, QString("%1%").arg(i * 100), QString::number(i), [this, i] {
-      if (number("dwidth") > 0) {
-        showNormal();
-        resize((size() - video->size() +
-                QSize(number("dwidth"), number("dheight")) * i)
-                   .boundedTo(screen()->availableGeometry().size()));
-      }
-    });
+    action(window, QString("%1%").arg(i * 100), QString::number(i),
+           [this, i] { resizeVideo(i); });
+  action(window, "Minimizuj", "Ctrl+Alt+M", [this] { showMinimized(); });
+  action(window, "Maksimizuj ili vrati", "", [this] {
+    if (mini)
+      setMini(false);
+    if (isFullScreen())
+      fullScreen(false);
+    isMaximized() ? showNormal() : showMaximized();
+  });
   action(window, "Zatvori", "Ctrl+W", [this] { close(); });
+  auto help = bar->addMenu("Pomoć");
+  action(help, "Prečice…", "F1", [this] { shortcutHelp(); });
+  action(help, "O programu Bomi…", "", [this] {
+    QMessageBox::about(
+        this, "O programu Bomi",
+        QString("Bomi • Qt 6\n\n%1\nFFmpeg %2\nQt %3\n\nGNU GPL v2 ili novija")
+            .arg(value("mpv-version"), value("ffmpeg-version"), qVersion()));
+  });
   for (auto a : actions()) {
     auto key = "shortcuts/" +
                QString::fromLatin1(a->shortcut()
