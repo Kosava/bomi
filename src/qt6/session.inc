@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 namespace sessions {
-QString series(const QFileInfo &file) {
+QString series(const QFileInfo &file, bool allowNumbered) {
   // Keep the season, ignore episode title and release tags.
   auto name = file.completeBaseName().toCaseFolded();
   name.replace(QRegularExpression("[._ -]+"), " ");
@@ -10,16 +10,19 @@ QString series(const QFileInfo &file) {
   if (match.hasMatch())
     return match.captured(1).trimmed() + "#" +
            QString::number((match.captured(2) + match.captured(3)).toInt());
+  if (!allowNumbered)
+    return {};
   static const QRegularExpression numbered(R"(^(.+?)\s+(\d{1,3})$)");
   match = numbered.match(name);
   return match.hasMatch() ? match.captured(1) : QString();
 }
-QStringList folder(const QDir &dir, QString group, QString type) {
+QStringList folder(const QDir &dir, QString group, QString type,
+                   bool allowNumbered) {
   QStringList paths;
   QMimeDatabase db;
   for (auto file :
        dir.entryInfoList(QDir::Files | QDir::Readable, QDir::NoSort)) {
-    if (!group.isEmpty() && series(file) != group)
+    if (!group.isEmpty() && series(file, allowNumbered) != group)
       continue;
     auto mime = db.mimeTypeForFile(file, QMimeDatabase::MatchExtension).name();
     if (!mime.startsWith("audio/") && !mime.startsWith("video/"))
@@ -30,7 +33,7 @@ QStringList folder(const QDir &dir, QString group, QString type) {
       continue;
     paths << file.absoluteFilePath();
   }
-  QCollator order(QLocale(QLocale::English));
+  QCollator order{QLocale(QLocale::English)};
   order.setNumericMode(true);
   order.setCaseSensitivity(Qt::CaseInsensitive);
   std::sort(paths.begin(), paths.end(), order);
@@ -77,10 +80,51 @@ void Player::openRequest(QStringList paths, bool append) {
     load(paths);
 }
 
+bool Player::hasSubtitleTrack() {
+  for (int i = 0; i < number("track-list/count"); ++i)
+    if (value("track-list/" + QByteArray::number(i) + "/type") == "sub")
+      return true;
+  return false;
+}
+void Player::restoreSession() {
+  QFileInfo file(current);
+  const QString identity =
+      QString::number(file.size()) + "/" +
+      QString::number(file.lastModified().toMSecsSinceEpoch());
+  const auto key = identityKey(current);
+  if (prefs.contains(key) && prefs.value(key).toString() != identity) {
+    prefs.remove(positionKey(current));
+    prefs.remove(trackKey(current));
+    prefs.remove(watchedKey(current));
+  }
+  prefs.setValue(key, identity);
+  hadSubtitles = hasSubtitleTrack();
+  restoreTracks();
+  if (prefs.value("resume", true).toBool())
+    pendingResume = prefs.value(positionKey(current)).toDouble();
+}
+void Player::tryResume() {
+  if (!(pendingResume > 0) || value("path") != current)
+    return;
+  double duration = number("duration");
+  if (duration <= 0 && number("time-pos") < 1)
+    return;
+  double saved = std::exchange(pendingResume, 0.);
+  // Do not jump late on unseekable media or after the user has moved on.
+  if (duration <= 0 || number("time-pos") >= 1)
+    return;
+  if (saved >= duration) {
+    prefs.remove(positionKey(current));
+    return;
+  }
+  if (value("seekable") == "yes")
+    command({"seek", QByteArray::number(saved), "absolute+exact"});
+}
 void Player::restoreTracks() {
   if (current.isEmpty() || !prefs.value("rememberTracks", true).toBool())
     return;
   auto data = prefs.value(trackKey(current)).toMap();
+  subtitleOff = data.value("subtitleOff").toBool();
   for (auto k : {"audio-delay", "sub-delay", "sub-visibility"}) {
     if (data.contains(k))
       command({"set", k, data.value(k).toByteArray()});
@@ -92,6 +136,8 @@ void Player::restoreTracks() {
     QString type = QString(k) == "aid" ? "audio" : "sub";
     auto external = data.value(type).toString();
     if (id == "no") {
+      if (type == "sub" && !subtitleOff && !hadSubtitles)
+        continue;
       command({"set", k, "no"});
       continue;
     }
@@ -118,6 +164,18 @@ void Player::captureTracks() {
     return;
   for (auto k : {"audio-delay", "sub-delay", "sub-visibility", "aid", "sid"}) {
     auto v = value(k);
+    if (QString(k) == "sid") {
+      if (v.toInt() > 0) {
+        hadSubtitles = true;
+        subtitleOff = false;
+      } else if (v == "no" && hadSubtitles)
+        subtitleOff = true;
+      tracksState["subtitleOff"] = subtitleOff;
+      if (!subtitleOff && v == "no") {
+        tracksState.remove(k);
+        continue;
+      }
+    }
     if (!v.isEmpty())
       tracksState[k] = v;
   }

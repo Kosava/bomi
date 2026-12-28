@@ -29,9 +29,30 @@ static QUrl searchUrl(QString name, QString language) {
       QUrl::toPercentEncoding(language) + "&query=" + query);
 }
 static bool valid(const QByteArray &bytes) {
-  return !bytes.contains('\0') &&
-         QString::fromUtf8(bytes).contains(QRegularExpression(
-             R"(\d+:\d\d:\d\d[,.]\d+\s*-->\s*\d+:\d\d:\d\d)"));
+  if (bytes.isEmpty() || bytes.size() > 8 * 1024 * 1024 || bytes.contains('\0'))
+    return false;
+  auto text = QString::fromUtf8(bytes);
+  if (text.startsWith(QChar(0xfeff)))
+    text.remove(0, 1);
+  text.replace("\r\n", "\n").replace('\r', '\n');
+  static const QRegularExpression cue(
+      R"(^\s*(?:\d+[ \t]*\n)?(\d{1,6}):([0-5]\d):([0-5]\d)[,.](\d{3})[ \t]*-->[ \t]*(\d{1,6}):([0-5]\d):([0-5]\d)[,.](\d{3})[ \t]*\n)");
+  auto match = cue.match(text);
+  if (!match.hasMatch())
+    return false;
+  auto time = [&](int i) {
+    return ((match.captured(i).toLongLong() * 60 +
+             match.captured(i + 1).toInt()) *
+                60 +
+            match.captured(i + 2).toInt()) *
+               1000 +
+           match.captured(i + 3).toInt();
+  };
+  if (time(5) <= time(1))
+    return false;
+  auto line = text.mid(match.capturedEnd()).section('\n', 0, 0).trimmed();
+  static const QRegularExpression markup(R"(<[^>]*>)");
+  return !line.remove(markup).trimmed().isEmpty() && !line.contains("-->");
 }
 static void request(QNetworkAccessManager &net, QUrl url, QByteArray body,
                     QString apiKey, std::function<void(QByteArray)> done,
@@ -127,7 +148,7 @@ static QString local(const QFileInfo &video, QString language) {
 } // namespace subtitles
 
 bool Player::needsSubtitle() {
-  if (idle || value("sub-visibility") == "no" ||
+  if (idle || subtitleOff || value("sub-visibility") == "no" ||
       prefs.value("sub-auto", "exact") == "no")
     return false;
   bool video = false;

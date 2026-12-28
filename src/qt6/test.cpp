@@ -365,8 +365,12 @@ int main(int argc, char **argv) {
               .toEncoded()
               .endsWith("languages=sr&query=a+%26+b"),
           "search encoding");
-    check(subtitles::valid("00:00:01,000 --> 00:00:02,000") &&
-              !subtitles::valid("<html>"),
+    check(subtitles::valid(
+              "\xef\xbb\xbf"
+              "1\r\n00:00:01,000 --> 00:00:02,000\r\n<i>Tekst</i>\r\n") &&
+              !subtitles::valid("00:00:01,000 --> 00:00:02,000") &&
+              !subtitles::valid("00:00:02,000 --> 00:00:01,000\nTekst") &&
+              !subtitles::valid("<html>00:00:01,000 --> 00:00:02,000</html>"),
           "subtitle validation");
     for (QString theme : {"simple", "modern", "GaN", "Standard"}) {
       for (auto a : w.findChildren<QAction *>())
@@ -470,6 +474,9 @@ int main(int argc, char **argv) {
     QTest::qWait(400);
     mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
     check(!paused, "resume restored");
+    check(sessions::series(QFileInfo("Film 2.mp4")).isEmpty() &&
+              sessions::series(QFileInfo("Film 2.mp4"), true) == "film",
+          "strict and loose episode grouping");
     auto dir = tmp.path() + "/Show";
     QDir().mkpath(dir);
     for (QString name : {"Show.S01E01", "Show.S01E02", "Show.S01E10",
@@ -610,6 +617,45 @@ int main(int argc, char **argv) {
         3500);
     check(localLoaded && network.calls.isEmpty(),
           "local subtitles before network");
+    QTest::qWait(400);
+    mpv_set_property_string(h, "sid", "no");
+    QTest::qWait(450);
+    w.load({argv[1]});
+    check(QTest::qWaitFor(
+              [&] { return get("path") == argv[1] && get("time-pos") != ""; },
+              3500),
+          "switch after subtitle opt-out");
+    check(side.rename(tmp.filePath("Moved.srt")), "move subtitle fixture");
+    openCopy("Local");
+    check(QTest::qWaitFor(
+              [&] {
+                return get("path") == tmp.filePath("Local.mp4") &&
+                       number("time-pos") > 1;
+              },
+              4000) &&
+              network.calls.isEmpty() && get("sid") == "no",
+          "subtitle opt-out prevents network fallback");
+    QSettings().setValue("auto-download", false);
+    openCopy("Later");
+    check(QTest::qWaitFor(
+              [&] {
+                return get("path") == tmp.filePath("Later.mp4") &&
+                       number("time-pos") > 0.6;
+              },
+              3500),
+          "initial playback without subtitles");
+    w.load({argv[1]});
+    QTest::qWait(750);
+    auto later = tmp.filePath("Subs/Later.sr.srt");
+    check(side.copy(later), "add later subtitle fixture");
+    openCopy("Later");
+    check(QTest::qWaitFor(
+              [&] {
+                return get("current-tracks/sub/external-filename") == later;
+              },
+              3500),
+          "new subtitle after previous playback without tracks");
+    QSettings().setValue("auto-download", true);
     hold = true;
     openCopy("Delayed");
     bool received = QTest::qWaitFor([&] { return !held.isNull(); }, 3500);

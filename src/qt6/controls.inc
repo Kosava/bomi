@@ -4,6 +4,7 @@ void Player::syncList() {
   mpv_node playlist{};
   if (mpv_get_property(h, "playlist", MPV_FORMAT_NODE, &playlist) < 0)
     return;
+  QList<qint64> ids;
   list->clear();
   playing = -1;
   if (playlist.format == MPV_FORMAT_NODE_ARRAY) {
@@ -12,8 +13,12 @@ void Player::syncList() {
       if (node.format != MPV_FORMAT_NODE_MAP)
         continue;
       QString path, name;
+      qint64 id = 0;
       for (int j = 0; j < node.u.list->num; ++j) {
         auto &v = node.u.list->values[j];
+        if (v.format == MPV_FORMAT_INT64 &&
+            QByteArrayView(node.u.list->keys[j]) == "id")
+          id = v.u.int64;
         if (v.format != MPV_FORMAT_STRING)
           continue;
         QByteArray key = node.u.list->keys[j];
@@ -22,6 +27,7 @@ void Player::syncList() {
         if (key == "title")
           name = QString::fromUtf8(v.u.string);
       }
+      ids.append(id);
       QUrl url(path);
       if (streams::valid(url))
         name = streamNames.value(
@@ -34,6 +40,30 @@ void Player::syncList() {
     }
   }
   mpv_free_node_contents(&playlist);
+  // mpv's shuffle option does not track playlist-shuffle commands.
+  // Stable entry IDs distinguish a permutation from a replacement.
+  if (ids.size() < 2 || playlistIds.isEmpty()) {
+    shuffled = false;
+    unshuffledIds.clear();
+  } else if (ids != playlistIds) {
+    QSet<qint64> old(playlistIds.begin(), playlistIds.end());
+    qsizetype retained = 0;
+    for (auto id : ids)
+      if (old.contains(id))
+        ++retained;
+    if (!retained) {
+      shuffled = false;
+      unshuffledIds.clear();
+    } else if (!pendingOrderChanges && retained == ids.size() &&
+               retained == playlistIds.size()) {
+      if (!shuffled)
+        unshuffledIds = playlistIds;
+      shuffled = ids != unshuffledIds;
+      if (!shuffled)
+        unshuffledIds.clear();
+    }
+  }
+  playlistIds = std::move(ids);
 }
 void Player::remember(bool finished) {
   if (current.isEmpty())
@@ -67,6 +97,7 @@ void Player::history() {
   connect(&clear, &QPushButton::clicked, &dialog, [&] {
     prefs.remove("recent");
     prefs.remove("positions");
+    prefs.remove("mediaIdentity");
     prefs.remove("watched");
     prefs.remove("tracks");
     current.clear();
@@ -240,7 +271,8 @@ void Player::settings() {
     save << [this, c, k] { prefs.setValue(k, c->currentText()); };
     return c;
   };
-  field("autoList", "Automatska lista", {"Epizode", "Fascikla", "Isključeno"});
+  field("autoList", "Automatska lista",
+        {"Epizode", "Epizode i brojevi", "Fascikla", "Isključeno"});
   field("panel", "Traka za reprodukciju",
         {"Standard", "simple", "modern", "GaN"});
   field("theme", "Tema prozora", {"Ponoć", "Grafit", "Šuma", "Sumrak"});
@@ -452,8 +484,10 @@ void Player::tracks(QMenu *menu, QString type, QByteArray prop) {
     menu->clear();
     auto add = [&](QString text, QByteArray id) {
       auto action = menu->addAction(text, this, [=, this] {
-        if (prop == "sid")
+        if (prop == "sid") {
           ++subtitleGeneration;
+          subtitleOff = id == "no";
+        }
         command({"set", prop, id});
       });
       action->setCheckable(true);

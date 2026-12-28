@@ -85,8 +85,9 @@ QString stamp(int t) {
 
 namespace sessions {
 QStringList normalize(QStringList);
-QString series(const QFileInfo &);
-QStringList folder(const QDir &, QString group = {}, QString type = {});
+QString series(const QFileInfo &, bool numbered = false);
+QStringList folder(const QDir &, QString group = {}, QString type = {},
+                   bool numbered = false);
 } // namespace sessions
 namespace frames {
 static QImage image(const mpv_node &);
@@ -95,6 +96,9 @@ class Player : public QWidget {
   friend class mpris::Player;
   mpris::Player *media = nullptr;
   bool shuffled = false;
+  QList<qint64> playlistIds, unshuffledIds;
+  enum PlaylistReply : quint64 { Shuffle = 10, Unshuffle, Move };
+  int pendingOrderChanges = 0;
   QString icons;
   mpv_handle *h;
   QListWidget *list = new QListWidget;
@@ -249,16 +253,23 @@ class Player : public QWidget {
     return v;
   }
   void command(QList<QByteArray> args) {
+    quint64 reply = 0;
     if (args.first() == "playlist-shuffle")
-      shuffled = true;
-    if (args.first() == "playlist-unshuffle" ||
-        (args.first() == "loadfile" && args.last() == "replace"))
-      shuffled = false;
+      reply = Shuffle;
+    else if (args.first() == "playlist-unshuffle")
+      reply = Unshuffle;
+    else if (args.first() == "playlist-move")
+      reply = Move;
     QList<const char *> a;
     for (auto &arg : args)
       a << arg.constData();
     a << nullptr;
-    int rc = mpv_command_async(h, 0, a.data());
+    int rc = mpv_command_async(h, reply, a.data());
+    if (rc >= 0 && reply) {
+      ++pendingOrderChanges;
+      if (reply == Shuffle)
+        unshuffledIds = playlistIds;
+    }
     if (rc >= 0 && !idle && prefs.value("osd", true).toBool())
       notifyAction(args);
     if (rc < 0)
@@ -268,7 +279,14 @@ class Player : public QWidget {
     double n;
     return mpv_get_property(h, name, MPV_FORMAT_DOUBLE, &n) < 0 ? fallback : n;
   }
-  double lastPosition = 0;
+  double lastPosition = 0, pendingResume = 0;
+  bool subtitleOff = false, hadSubtitles = false;
+  bool hasSubtitleTrack();
+  void restoreSession();
+  void tryResume();
+  QString identityKey(QString path) {
+    return "mediaIdentity/" + positionKey(path).section('/', 1);
+  }
   QString positionKey(QString path) {
     return "positions/" +
            QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256)
@@ -284,6 +302,8 @@ class Player : public QWidget {
       if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
         if (e->reply_userdata == 1)
           syncList();
+        else if (e->reply_userdata == 3 && !idle && !hadSubtitles)
+          hadSubtitles = hasSubtitleTrack();
         else if (e->reply_userdata == 2 && !idle &&
                  streams::valid(QUrl(value("path")))) {
           auto text = mediaName();
@@ -299,6 +319,16 @@ class Player : public QWidget {
         auto reply = static_cast<mpv_event_command *>(e->data);
         done(e->error < 0 || !reply ? QImage() : frames::image(reply->result));
         continue;
+      }
+      if (e->event_id == MPV_EVENT_COMMAND_REPLY &&
+          e->reply_userdata >= Shuffle && e->reply_userdata <= Move) {
+        syncList();
+        --pendingOrderChanges;
+        if (e->error >= 0 && e->reply_userdata != Move) {
+          shuffled = e->reply_userdata == Shuffle && playlistIds.size() > 1;
+          if (!shuffled)
+            unshuffledIds.clear();
+        }
       }
       if (e->event_id == MPV_EVENT_COMMAND_REPLY && e->error < 0)
         title->setText(QString("Komanda nije uspela • %1")
@@ -327,6 +357,9 @@ class Player : public QWidget {
         setWindowTitle(title->text() + " — Bomi");
         if (tray)
           tray->setToolTip(windowTitle());
+        subtitleOff = false;
+        hadSubtitles = false;
+        pendingResume = 0;
         tracksState.clear();
         pausedByWindow = false;
         lastPosition = 0;
@@ -340,14 +373,12 @@ class Player : public QWidget {
           recent.prepend(current);
           while (recent.size() > 100) {
             auto path = recent.takeLast();
+            prefs.remove(identityKey(path));
             prefs.remove(trackKey(path));
             prefs.remove(positionKey(path));
           }
           prefs.setValue("recent", recent);
-          restoreTracks();
-          double saved = prefs.value(positionKey(current)).toDouble();
-          if (saved > 0 && prefs.value("resume", true).toBool())
-            command({"seek", QByteArray::number(saved), "absolute+exact"});
+          restoreSession();
         }
       }
       if (e->event_id == MPV_EVENT_END_FILE) {
@@ -383,6 +414,7 @@ class Player : public QWidget {
       }
     }
     if (!current.isEmpty()) {
+      tryResume();
       lastPosition = number("time-pos", lastPosition);
       captureTracks();
     }
@@ -496,14 +528,17 @@ public:
       if (file.isDir())
         paths = sessions::folder(QDir(file.absoluteFilePath()));
       else if (file.isFile() && mode != "Isključeno") {
-        auto group = mode == "Epizode" ? sessions::series(file) : QString();
+        bool numbered = mode == "Epizode i brojevi";
+        auto group =
+            mode == "Fascikla" ? QString() : sessions::series(file, numbered);
         auto type = QMimeDatabase()
                         .mimeTypeForFile(file, QMimeDatabase::MatchExtension)
                         .name()
                         .section('/', 0, 0);
         if ((mode == "Fascikla" || (!group.isEmpty() && type == "video")) &&
             (type == "audio" || type == "video")) {
-          auto candidates = sessions::folder(file.dir(), group, type + "/");
+          auto candidates =
+              sessions::folder(file.dir(), group, type + "/", numbered);
           int index = candidates.indexOf(file.absoluteFilePath());
           if (index >= 0) {
             selected = index;
@@ -634,6 +669,7 @@ public:
     restoreGeometry(prefs.value("geometry").toByteArray());
     mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
     mpv_observe_property(h, 2, "metadata", MPV_FORMAT_NONE);
+    mpv_observe_property(h, 3, "track-list", MPV_FORMAT_NONE);
     menus();
     applySettings();
     if (prefs.contains("tuning"))

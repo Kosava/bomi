@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-14-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-15-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -255,3 +255,27 @@ Automatski testovi koriste lokalne snimke i testni HTTP server.
 Pristup pravom OpenSubtitles nalogu, YouTube uživo, fizički DVD i Blu-ray
 diskovi i izvorni HDR izlaz zahtevaju posebnu proveru. Qt 6 izdanje ne
 učitava stare Qt 5 teme direktno i ne prenosi staru bazu istorije.
+
+## Revizija 15
+
+Bomi uz istoriju pamti veličinu i vreme poslednje izmene lokalnog fajla.
+Kada se jedan od tih podataka promeni, pri sledećem otvaranju odbacuje
+staru poziciju, izbor zapisa i oznaku gledanja za tu putanju. Samo promena
+datuma može poništiti nastavak. Ako se oba podatka poklapaju, Bomi ne može
+pouzdano razlikovati zamenu od originala. Pozicija izvan trajanja se odbacuje
+i za stare zapise koji nemaju ove podatke.
+
+Kada su uključeni istorija i pamćenje zapisa, izbor „Isključeno” za titl
+sprečava naknadnu automatsku pretragu za taj video. Ručno dodavanje titla
+ponovo omogućava izbor. Za fajlove koji nisu imali titlove pri prvom gledanju
+pretraga ostaje aktivna. Pre čuvanja preuzetog SRT fajla proveravaju se
+početni blok, redosled vremena i prisustvo teksta.
+
+Podešavanja → Opšte → Automatska lista sada podrazumevano prepoznaje oznake
+poput S01E02, 1x02 i Epizoda 2. Izaberi „Epizode i brojevi” za staro
+grupisanje naziva poput Film 1 i Film 2. Za WebP naslovnice na Arch Linuxu
+možeš instalirati opcioni paket qt6-imageformats.
+
+MPRIS prati redosled preko identifikatora stavki. Zamena ili pražnjenje liste
+poništava indikator mešanja. Za promene izvan Bomija plejer može prepoznati
+promenu poretka, ali ne i uzrok promene ili mešanje koje je dalo isti poredak.

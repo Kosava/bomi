@@ -202,7 +202,7 @@ void Player::library() {
     status.setText(QString("Prikazano %1 od %2").arg(count).arg(files.size()));
   };
   auto sort = [&] {
-    QCollator collator(QLocale(QLocale::English));
+    QCollator collator{QLocale(QLocale::English)};
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(files.begin(), files.end(), [&](const auto &a, const auto &b) {
