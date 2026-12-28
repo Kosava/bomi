@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-8-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-9-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -147,3 +147,19 @@ Mrežna reprodukcija se ne dodaje u istoriju lokalnih fajlova.
 
 Grafički test koristi HTTP server na adresi 127.0.0.1, testni video i
 generisanu tišinu. Ne kontaktira javne radio-stanice ili YouTube.
+
+## Revizija 9
+
+U Podešavanja (P) → Titl izaberi jezik za automatsku pretragu.
+Ako video nema titl, Bomi proverava i fascikle Subs, Subtitles i Titlovi
+uz film. Za srpski prepoznaje npr. Film.sr.srt i Film.srp.srt.
+Podržani su i nastavci .ass, .ssa i .vtt. Opcija „no” isključuje pretragu.
+
+Automatsko preuzimanje sa OpenSubtitles je podrazumevano isključeno.
+Uključi ga na istoj kartici i unesi API ključ za sesiju ili postavi
+OPENSUBTITLES_API_KEY pre pokretanja. Ponovo otvori film.
+Za lokalni video bez titlova od najmanje 128 KiB, u fascikli sa pravom
+pisanja, Bomi šalje otisak fajla i jezik. Svako preuzimanje koristi kvotu.
+Prihvata samo rezultat u jednom fajlu za koji servis potvrdi podudaranje
+otiska i jezika. Čuva ga kao Film.sr.srt uz video bez zamene postojećeg
+fajla. Ako nema podudaranja, probaj ručnu pretragu preko Ctrl+Shift+F.

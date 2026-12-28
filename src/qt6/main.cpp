@@ -14,6 +14,10 @@
 
 #include "../bomi/player/mpris.hpp"
 
+namespace subtitles {
+static const QStringList languages = {"sr", "hr", "bs", "en", "sl", "mk",
+                                      "de", "fr", "es", "it", "ru"};
+}
 class Video : public QOpenGLWidget {
   mpv_render_context *render = nullptr;
   static void redraw(void *data) {
@@ -128,6 +132,10 @@ class Player : public QWidget {
   void switchPanel(QString theme);
   QString apiKey = qEnvironmentVariable("OPENSUBTITLES_API_KEY");
   void online();
+  QNetworkAccessManager *subtitleNet;
+  quint64 subtitleGeneration = 0;
+  void autoSubtitle();
+  bool needsSubtitle();
   QSystemTrayIcon *tray = nullptr;
   bool pausedByWindow = false;
   QVariantMap tracksState;
@@ -271,7 +279,15 @@ class Player : public QWidget {
         title->setText(QString("Komanda nije uspela • %1")
                            .arg(mpv_error_string(e->error)));
 
+      if (e->event_id == MPV_EVENT_START_FILE ||
+          e->event_id == MPV_EVENT_END_FILE)
+        ++subtitleGeneration;
       if (e->event_id == MPV_EVENT_FILE_LOADED) {
+        QTimer::singleShot(350, this,
+                           [this, generation = ++subtitleGeneration] {
+                             if (generation == subtitleGeneration)
+                               autoSubtitle();
+                           });
         hoverTimeline(-1, {});
         previewCache.clear();
         idle = false;
@@ -392,8 +408,10 @@ class Player : public QWidget {
     command({"set", "pause", "no"});
   }
   void subtitle(QString path) {
-    if (!path.isEmpty())
+    if (!path.isEmpty()) {
+      ++subtitleGeneration;
       command({"sub-add", path.toUtf8(), "select"});
+    }
   }
   void dragEnterEvent(QDragEnterEvent *e) override {
     if (e->mimeData()->hasUrls())
@@ -458,7 +476,9 @@ public:
     list->setVisible(paths.size() > 1 && !isFullScreen());
     command({"set", "pause", "no"});
   }
-  explicit Player(mpv_handle *handle) : h(handle) {
+  explicit Player(mpv_handle *handle, QNetworkAccessManager *network = nullptr)
+      : h(handle) {
+    subtitleNet = network ? network : new QNetworkAccessManager(this);
     setWindowTitle("Bomi");
     setWindowIcon(QIcon::fromTheme("bomi", QIcon(":/bomi128.png")));
     setAcceptDrops(true);
@@ -584,6 +604,7 @@ public:
 #include "controls.inc"
 #include "mpris.inc"
 #include "online.inc"
+
 #include "panel.inc"
 #include "search.inc"
 #include "timeline.inc"

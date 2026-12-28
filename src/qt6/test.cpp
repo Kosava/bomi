@@ -37,7 +37,24 @@ int main(int argc, char **argv) {
   {
     WindowRequest receiver;
     check(!sessions::forward(receiver, {}, false), "primary instance");
-    Player w(h);
+    struct TestNetwork : QNetworkAccessManager {
+      int port = 0;
+      QList<QNetworkRequest> calls;
+      QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+                                   QIODevice *body) override {
+        calls.append(request);
+        auto local = request;
+        auto url = request.url();
+        url.setScheme("http");
+        url.setHost("127.0.0.1");
+        url.setPort(port);
+        local.setUrl(url);
+        return QNetworkAccessManager::createRequest(op, local, body);
+      }
+    } network;
+    qputenv("OPENSUBTITLES_API_KEY", "fixture");
+    Player w(h, &network);
+    qunsetenv("OPENSUBTITLES_API_KEY");
     QObject::connect(&receiver, &WindowRequest::received, &w,
                      &Player::openRequest);
     mpris::RootObject media(&w);
@@ -412,6 +429,15 @@ int main(int argc, char **argv) {
     wav.writeRawData("data", 4);
     wav << quint32(160000);
     radio.append(QByteArray(160000, '\0'));
+    network.port = server.serverPort();
+    QByteArray srt = "1\n00:00:01,000 --> 00:00:05,000\nTest\n";
+    QByteArray hits =
+        R"({"data":[{"attributes":{"language":"sr","files":[{"file_id":10}]}},{"attributes":{"language":"sr","moviehash_match":true,"files":[{"file_id":42}]}}]})";
+    check(subtitles::exactMatch(hits, "sr") == 42 &&
+              !subtitles::exactMatch(hits, "en"),
+          "exact match and language");
+    QPointer<QTcpSocket> held;
+    bool hold = false;
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
       auto client = server.nextPendingConnection();
       QObject::connect(client, &QTcpSocket::readyRead, client, [&, client] {
@@ -424,6 +450,16 @@ int main(int argc, char **argv) {
         auto type = isList    ? "audio/x-mpegurl"
                     : isRadio ? "audio/wav"
                               : "video/mp4";
+        if (path.startsWith("/api/v1/subtitles?")) {
+          if (hold) {
+            held = client;
+            return;
+          }
+          data = hits;
+        } else if (path == "/api/v1/download")
+          data = R"({"link":"https://example.invalid/test.srt"})";
+        else if (path == "/test.srt")
+          data = srt;
         auto range =
             QRegularExpression("Range: bytes=(\\d+)-",
                                QRegularExpression::CaseInsensitiveOption)
@@ -446,6 +482,56 @@ int main(int argc, char **argv) {
         client->disconnectFromHost();
       });
     });
+    check(network.calls.isEmpty(), "automatic lookup off by default");
+    QSettings().setValue("auto-download", true);
+    auto openCopy = [&](QString name) {
+      auto path = tmp.filePath(name + ".mp4");
+      QFile::copy(argv[1], path);
+      w.load({path});
+      QTest::qWait(1050);
+    };
+    QDir(tmp.path()).mkdir("Subs");
+    QFile side(tmp.filePath("Subs/Local.srp.srt"));
+    check(side.open(QIODevice::WriteOnly), "create subtitle fixture");
+    side.write(srt);
+    side.close();
+    openCopy("Local");
+    check(network.calls.isEmpty() && get("current-tracks/sub/external-filename")
+                                         .endsWith("Local.srp.srt"),
+          "local subtitles before network");
+    hold = true;
+    openCopy("Delayed");
+    w.load({argv[1]});
+    QTest::qWait(650);
+    bool received = !held.isNull();
+    if (held) {
+      held->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                  QByteArray::number(hits.size()) + "\r\n\r\n" + hits);
+      held->disconnectFromHost();
+    }
+    QTest::qWait(150);
+    check(received && network.calls.size() == 1 &&
+              !QFileInfo::exists(tmp.filePath("Delayed.sr.srt")),
+          "skip stale lookup");
+    hold = false;
+    network.calls.clear();
+    openCopy("Download");
+    QFile saved(tmp.filePath("Download.sr.srt"));
+    auto selected = [&] {
+      return get("current-tracks/sub/external-filename") == saved.fileName();
+    };
+    bool loaded = QTest::qWaitFor(selected, 3500);
+    check(saved.open(QIODevice::ReadOnly) && saved.readAll() == srt,
+          "automatic SRT download");
+    check(loaded, "automatic SRT playback");
+    check(network.calls.size() == 3 &&
+              network.calls.first().url().query() ==
+                  "languages=sr&moviehash=" +
+                      subtitles::movieHash(tmp.filePath("Download.mp4")) &&
+              network.calls.at(1).rawHeader("Api-Key") == "fixture" &&
+              !network.calls.last().hasRawHeader("Api-Key"),
+          "hash query and private API key");
+    QSettings().setValue("auto-download", false);
     auto recent = QSettings().value("recent");
     QTimer::singleShot(250, &w, [&] {
       auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());

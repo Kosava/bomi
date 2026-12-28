@@ -33,9 +33,207 @@ static bool valid(const QByteArray &bytes) {
          QString::fromUtf8(bytes).contains(QRegularExpression(
              R"(\d+:\d\d:\d\d[,.]\d+\s*-->\s*\d+:\d\d:\d\d)"));
 }
+static void request(QNetworkAccessManager &net, QUrl url, QByteArray body,
+                    QString apiKey, std::function<void(QByteArray)> done,
+                    std::function<void(QString)> fail) {
+  QNetworkRequest req(url);
+  req.setTransferTimeout(20000);
+  req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                   QNetworkRequest::SameOriginRedirectPolicy);
+  req.setRawHeader("User-Agent", "BomiQt v0.9.0");
+  if (!apiKey.isEmpty()) {
+    req.setRawHeader("Api-Key", apiKey.toUtf8());
+    req.setRawHeader("Accept", "application/json");
+  }
+  if (!body.isEmpty())
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  auto reply = body.isEmpty() ? net.get(req) : net.post(req, body);
+  QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+    if (reply->bytesAvailable() > 8 * 1024 * 1024)
+      reply->abort();
+  });
+  QObject::connect(reply, &QNetworkReply::finished, &net, [reply, done, fail] {
+    reply->deleteLater();
+
+    int code =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError || code != 200) {
+      fail(code == 401 || code == 403 ? "Proveri API ključ i dozvole."
+           : code == 406 || code == 429
+               ? "Dostignuto je ograničenje servisa."
+               : QString("Zahtev nije uspeo (HTTP %1).").arg(code));
+      return;
+    }
+    done(reply->readAll());
+  });
+}
+static QString movieHash(const QString &path) {
+  QFile file(path);
+  constexpr int block = 65536;
+  if (!file.open(QIODevice::ReadOnly) || file.size() < 2 * block)
+    return {};
+  quint64 sum = file.size();
+  for (qint64 offset : {qint64(0), file.size() - block}) {
+    if (!file.seek(offset))
+      return {};
+    auto bytes = file.read(block);
+    if (bytes.size() != block)
+      return {};
+    for (int i = 0; i < block; i += 8)
+      sum += qFromLittleEndian<quint64>(bytes.constData() + i);
+  }
+  return QString::number(sum, 16).rightJustified(16, '0');
+}
+static int exactMatch(QByteArray bytes, QString language) {
+  int best = 0, count = -1;
+  for (auto record :
+       QJsonDocument::fromJson(bytes).object()["data"].toArray()) {
+    auto attr = record.toObject()["attributes"].toObject();
+    auto files = attr["files"].toArray();
+    if (!attr["moviehash_match"].toBool() ||
+        attr["language"].toString() != language || files.size() != 1)
+      continue;
+    int id = files.first().toObject()["file_id"].toInt();
+    int downloads = attr["download_count"].toInt();
+    if (id > 0 && downloads > count) {
+      best = id;
+      count = downloads;
+    }
+  }
+  return best;
+}
+static QString local(const QFileInfo &video, QString language) {
+  const auto base = video.completeBaseName();
+  const auto dir = video.absoluteDir();
+  static const QMap<QString, QString> aliases = {
+      {"sr", "srp"}, {"en", "eng"}, {"bs", "bos"}, {"hr", "hrv"},
+      {"sl", "slv"}, {"mk", "mkd"}, {"de", "deu"}, {"fr", "fra"},
+      {"es", "spa"}, {"it", "ita"}, {"ru", "rus"}};
+  for (QString folder :
+       {".", "Subs", "Subtitles", "Titlovi", "subs", "subtitles", "titlovi"}) {
+    QDir sub(dir.filePath(folder));
+    if (!sub.exists())
+      continue;
+    for (const auto &suffix :
+         QStringList{"." + language, "." + aliases.value(language), ""})
+      for (QString ext : {".srt", ".ass", ".ssa", ".vtt"}) {
+        QFileInfo f(sub, base + suffix + ext);
+        if (f.isFile() && f.isReadable() && f.size() > 0)
+          return f.absoluteFilePath();
+      }
+  }
+  return {};
+}
 } // namespace subtitles
 
+bool Player::needsSubtitle() {
+  if (idle || value("sub-visibility") == "no" ||
+      prefs.value("sub-auto", "exact") == "no")
+    return false;
+  bool video = false;
+  for (int i = 0; i < number("track-list/count"); ++i) {
+    auto p = "track-list/" + QByteArray::number(i) + "/";
+    auto type = value(p + "type");
+    if (type == "sub")
+      return false;
+    if (type == "video" && value(p + "albumart") != "yes" &&
+        value(p + "image") != "yes")
+      video = true;
+  }
+  return video;
+}
+void Player::autoSubtitle() {
+  const auto path = value("path");
+  QFileInfo video(path);
+  if (!video.isFile() || !needsSubtitle())
+    return;
+  const auto language = prefs.value("auto-language", "sr").toString();
+  if (!subtitles::languages.contains(language))
+    return;
+  auto local = subtitles::local(video, language);
+  if (!local.isEmpty()) {
+    subtitle(local);
+    return;
+  }
+  if (!prefs.value("auto-download", false).toBool())
+    return;
+  if (apiKey.isEmpty()) {
+    title->setText("OpenSubtitles • unesi API ključ u Podešavanja → Titl");
+    return;
+  }
+  auto dest = video.absoluteDir().filePath(video.completeBaseName() + "." +
+                                           language + ".srt");
+  if (QFileInfo::exists(dest) || !QFileInfo(video.absolutePath()).isWritable())
+    return;
+  auto hash = subtitles::movieHash(path);
+  if (hash.isEmpty())
+    return;
+  auto active = [this, generation = subtitleGeneration, path] {
+    return generation == subtitleGeneration && value("path") == path &&
+           needsSubtitle();
+  };
+  auto fail = [this, active](QString msg) {
+    if (active())
+      title->setText("OpenSubtitles • " + msg);
+  };
+  QUrl search("https://api.opensubtitles.com/api/v1/subtitles?languages=" +
+              language + "&moviehash=" + hash);
+  subtitles::request(
+      *subtitleNet, search, {}, apiKey,
+      [=, this](QByteArray data) {
+        if (!active())
+          return;
+        int id = subtitles::exactMatch(data, language);
+        if (!id) {
+          fail("Nema tačnog podudaranja. Probaj Ctrl+Shift+F.");
+          return;
+        }
+        QJsonObject params{{"file_id", id}, {"sub_format", "srt"}};
+        subtitles::request(
+            *subtitleNet, QUrl("https://api.opensubtitles.com/api/v1/download"),
+            QJsonDocument(params).toJson(), apiKey,
+            [=, this](QByteArray response) {
+              if (!active())
+                return;
+              QUrl link(QJsonDocument::fromJson(response)
+                            .object()["link"]
+                            .toString());
+              if (!link.isValid() || link.scheme() != "https" ||
+                  link.host().isEmpty()) {
+                fail("Neispravan link.");
+                return;
+              }
+              subtitles::request(
+                  *subtitleNet, link, {}, {},
+                  [=, this](QByteArray bytes) {
+                    if (!active())
+                      return;
+                    if (!subtitles::valid(bytes)) {
+                      fail("Neispravan SRT titl.");
+                      return;
+                    }
+                    QFile file(dest);
+                    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+                      fail(file.errorString());
+                      return;
+                    }
+                    if (file.write(bytes) != bytes.size() || !file.flush()) {
+                      file.remove();
+                      fail("Greška pri čuvanju titla.");
+                      return;
+                    }
+                    file.close();
+                    subtitle(dest);
+                  },
+                  fail);
+            },
+            fail);
+      },
+      fail);
+}
+
 void Player::online() {
+  ++subtitleGeneration;
   QDialog dialog(this);
   dialog.resize(660, 430);
   dialog.setWindowTitle("OpenSubtitles • pronađi titl");
@@ -48,9 +246,7 @@ void Player::online() {
                                                                          ' '));
   query.setPlaceholderText("Naziv filma ili serije");
   QComboBox lang;
-  for (QString code :
-       {"sr", "hr", "bs", "en", "sl", "mk", "de", "fr", "es", "it", "ru"})
-    lang.addItem(code);
+  lang.addItems(subtitles::languages);
   lang.setCurrentText(prefs.value("search-language", "sr").toString());
   QHBoxLayout row;
   row.addWidget(&query, 1);
@@ -99,37 +295,16 @@ void Player::online() {
   auto request = [&](QUrl url, QByteArray body, bool api,
                      std::function<void(QByteArray)> done) {
     busy(true);
-    QNetworkRequest req(url);
-    req.setTransferTimeout(20000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                     QNetworkRequest::SameOriginRedirectPolicy);
-    req.setRawHeader("User-Agent", "BomiQt v0.9.0");
-    if (api) {
-      req.setRawHeader("Api-Key", apiKey.toUtf8());
-      req.setRawHeader("Accept", "application/json");
-    }
-    if (!body.isEmpty())
-      req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    auto reply = body.isEmpty() ? net.get(req) : net.post(req, body);
-    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
-      if (reply->bytesAvailable() > 8 * 1024 * 1024)
-        reply->abort();
-    });
-    connect(reply, &QNetworkReply::finished, &dialog, [&, reply, done] {
-      reply->deleteLater();
-      busy(false);
-      int code =
-          reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-      if (reply->error() != QNetworkReply::NoError || code != 200) {
-        status.setText(code == 401 || code == 403
-                           ? "Proveri API ključ i dozvole."
-                       : code == 406 || code == 429
-                           ? "Dostignuto je ograničenje servisa."
-                           : QString("Zahtev nije uspeo (HTTP %1).").arg(code));
-        return;
-      }
-      done(reply->readAll());
-    });
+    subtitles::request(
+        net, url, body, api ? apiKey : QString(),
+        [&, done](QByteArray bytes) {
+          busy(false);
+          done(bytes);
+        },
+        [&](QString message) {
+          busy(false);
+          status.setText(message);
+        });
   };
   connect(&find, &QPushButton::clicked, &dialog, [&] {
     if (query.text().trimmed().isEmpty()) {

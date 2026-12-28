@@ -178,9 +178,9 @@ void Player::settings() {
   };
   auto form = page("Opšte");
   QList<std::function<void()>> save;
-  auto flag = [&](QString k, QString label) {
+  auto flag = [&](QString k, QString label, bool initial = true) {
     auto box = new QCheckBox(label);
-    box->setChecked(prefs.value(k, true).toBool());
+    box->setChecked(prefs.value(k, initial).toBool());
     form->addRow(box);
     save << [this, k, box] { prefs.setValue(k, box->isChecked()); };
   };
@@ -221,6 +221,21 @@ void Player::settings() {
   field("video-unscaled", "Prirodna veličina", {"no", "yes", "downscale-big"});
   form = page("Titl");
   field("sub-auto", "Automatski titlovi", {"exact", "fuzzy", "all", "no"});
+  field("auto-language", "Jezik za automatsku pretragu", subtitles::languages);
+  flag("auto-download", "OpenSubtitles • preuzmi samo tačno podudaranje",
+       false);
+  auto keyInput = new QLineEdit(apiKey);
+  keyInput->setEchoMode(QLineEdit::Password);
+  form->addRow("API ključ za ovu sesiju", keyInput);
+  auto hint = new QLabel(
+      "Od sledećeg videa bez titlova šalje se otisak fajla i jezik. "
+      "Preuzimanje koristi kvotu. Opcija „no” isključuje i ovu pretragu.");
+  hint->setWordWrap(true);
+  form->addRow(hint);
+  save << [this, keyInput] {
+    apiKey = keyInput->text().trimmed();
+    ++subtitleGeneration;
+  };
   field("sub-codepage", "Kodiranje titla",
         {"auto", "utf-8", "cp1250", "iso-8859-2", "cp1251"}, true);
   field("sub-font", "Font titla",
@@ -354,8 +369,11 @@ void Player::tracks(QMenu *menu, QString type, QByteArray prop) {
   connect(menu, &QMenu::aboutToShow, this, [=, this] {
     menu->clear();
     auto add = [&](QString text, QByteArray id) {
-      auto action = menu->addAction(text, this,
-                                    [=, this] { command({"set", prop, id}); });
+      auto action = menu->addAction(text, this, [=, this] {
+        if (prop == "sid")
+          ++subtitleGeneration;
+        command({"set", prop, id});
+      });
       action->setCheckable(true);
       action->setChecked(value(prop) == id);
     };
