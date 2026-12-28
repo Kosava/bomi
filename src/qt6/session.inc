@@ -72,7 +72,7 @@ void Player::openRequest(QStringList paths, bool append) {
   if (append && list->count()) {
     for (auto path : paths)
       command({"loadfile", path.toUtf8(), "append"});
-    list->show();
+    setPlaylistVisible(true);
   } else
     load(paths);
 }

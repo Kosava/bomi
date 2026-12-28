@@ -479,12 +479,13 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
     } else if (e->type() == QEvent::Leave || e->type() == QEvent::Hide)
       hoverTimeline(-1, {});
   }
-  if (o == seek && e->type() == QEvent::MouseButtonPress) {
+  if ((o == seek || o == miniSeek) && e->type() == QEvent::MouseButtonPress) {
+    auto slider = static_cast<QSlider *>(o);
     auto m = static_cast<QMouseEvent *>(e);
     if (m->button() == Qt::LeftButton) {
       int pos = QStyle::sliderValueFromPosition(
-          0, seek->maximum(), m->position().x(), seek->width());
-      if (qAbs(pos - seek->value()) > seek->maximum() * 0.009) {
+          0, slider->maximum(), m->position().x(), slider->width());
+      if (qAbs(pos - slider->value()) > slider->maximum() * 0.009) {
         command({"seek", QByteArray::number(pos), "absolute"});
         return true;
       }
@@ -496,6 +497,11 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
     if (e->type() == QEvent::Resize || e->type() == QEvent::Move) {
       welcome->setGeometry(video->rect());
       positionPanel();
+    }
+    if (e->type() == QEvent::MouseButtonDblClick &&
+        static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton) {
+      fullScreen(!isFullScreen());
+      return true;
     }
     if (e->type() == QEvent::MouseMove && floating) {
       video->unsetCursor();
@@ -510,7 +516,7 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
       else if (mode == "Bez zvuka")
         command({"cycle", "mute"});
       else if (mode == "Ceo ekran")
-        isFullScreen() ? showNormal() : showFullScreen();
+        fullScreen(!isFullScreen());
       return true;
     }
     if (e->type() == QEvent::Wheel) {
@@ -548,12 +554,14 @@ void Player::changeEvent(QEvent *e) {
     pausedByWindow = false;
     command({"set", "pause", "no"});
   }
+  if (mini)
+    return;
   bar->setVisible(!isFullScreen());
   header->setVisible(!isFullScreen());
   bool wasFull = static_cast<QWindowStateChangeEvent *>(e)->oldState().testFlag(
       Qt::WindowFullScreen);
   if (isFullScreen() && !wasFull) {
-    listBeforeFull = list->isVisible();
+    listBeforeFull = !list->isHidden();
     list->hide();
   }
   if (!isFullScreen() && wasFull)
@@ -689,6 +697,10 @@ void Player::menus() {
     }
   });
   action(repeat, "Prekini A–B ili izađi iz celog ekrana", "Esc", [this] {
+    if (mini) {
+      setMini(false);
+      return;
+    }
     command({"set", "ab-loop-a", "no"});
     command({"set", "ab-loop-b", "no"});
     if (isFullScreen())
@@ -804,14 +816,18 @@ void Player::menus() {
   step(audio, "Kašnjenje 100 ms", "audio-delay", "0.1", "]", "[");
   cmd(audio, "Vrati sinhronizaciju", "\\", {"set", "audio-delay", "0"});
   auto queue = bar->addMenu("Lista");
-  action(queue, "Prikaži / sakrij", "L",
-         [this] { list->setVisible(!list->isVisible()); });
+  action(queue, "Prikaži / sakrij", "L", [this] {
+    if (mini)
+      setMini(false);
+    else
+      list->setVisible(!list->isVisible());
+  });
   action(queue, "Otvori listu…", "", [this] {
     auto path = QFileDialog::getOpenFileName(this, "Lista", {},
                                              "Liste (*.m3u *.m3u8 *.pls)");
     if (!path.isEmpty()) {
       command({"loadlist", path.toUtf8(), "replace"});
-      list->show();
+      setPlaylistVisible(true);
     }
   });
   action(queue, "Sačuvaj listu…", "", [this] {
@@ -834,13 +850,13 @@ void Player::menus() {
     auto paths = QFileDialog::getOpenFileNames(this, "Dodaj fajlove");
     for (auto path : paths)
       command({"loadfile", path.toUtf8(), "append-play"});
-    list->show();
+    setPlaylistVisible(true);
   });
   action(queue, "Dodaj adresu…", "", [this] {
     auto path = QInputDialog::getText(this, "Dodaj URL", "Adresa").trimmed();
     if (!path.isEmpty()) {
       command({"loadfile", path.toUtf8(), "append-play"});
-      list->show();
+      setPlaylistVisible(true);
     }
   });
   action(queue, "Ukloni izabrano", "Delete", [this] {
@@ -909,14 +925,17 @@ void Player::menus() {
       a->setChecked(prefs.value("panel", "Standard") == name);
     });
   }
-  action(window, "Ceo ekran", "F",
-         [this] { isFullScreen() ? showNormal() : showFullScreen(); })
+  action(window, "Ceo ekran", "F", [this] { fullScreen(!isFullScreen()); })
       ->setShortcuts(
           {QKeySequence("F"), QKeySequence("Return"), QKeySequence("Enter")});
-  action(window, "Uvek na vrhu", "", [this](bool on) {
+  miniAction = action(window, "Slika u slici (PiP)", "Ctrl+P",
+                      [this] { setMini(!mini); });
+  miniAction->setCheckable(true);
+  topAction = action(window, "Uvek na vrhu", "", [this](bool on) {
     setWindowFlag(Qt::WindowStaysOnTopHint, on);
     show();
-  })->setCheckable(true);
+  });
+  topAction->setCheckable(true);
   for (int i = 1; i <= 4; ++i)
     action(window, QString("%1%").arg(i * 100), QString::number(i), [this, i] {
       if (number("dwidth") > 0) {

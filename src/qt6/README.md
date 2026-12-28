@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-11-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-12-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -13,6 +13,7 @@ Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
 | Prečica | Funkcija |
 | --- | --- |
 | Ctrl+L | Biblioteka filmova i serija |
+| Ctrl+P | Slika u slici (PiP) |
 | Ctrl+F ili Ctrl+O, Ctrl+G, Ctrl+U | Otvori fajlove, fasciklu ili URL |
 | Space, F, Esc | Pauza, ceo ekran, prekid A–B i izlazak iz celog ekrana |
 | ← / →, Page Up / Down, Home / End | Pomeri za 5, 30 ili 60 sekundi |
@@ -200,3 +201,15 @@ sačuvanu poziciju. Filter „Nastavi gledanje” prikazuje video sa sačuvanom
 pozicijom iz istorije (do 100 poslednjih fajlova). Za automatski nastavak
 uključi „Nastavi od sačuvane pozicije” u podešavanjima. Brisanje istorije
 briše i oznake gledanja, a zadržava spisak fascikli.
+
+## Revizija 12
+
+Ctrl+P otvara mini plejer iznad drugih prozora. Pomeri ga naslovnom
+trakom i promeni veličinu ivicama prozora. Bomi posebno pamti veličinu
+i položaj mini plejera i glavnog prozora. Upravljač prozora određuje
+da li će poštovati položaj i zahtev da mini plejer ostane na vrhu.
+
+Pomeri miš preko videa za pauzu, nastavak, premotavanje, isključivanje
+zvuka i izbor režima prozora. Ctrl+P, Esc ili dugme ↩ vraćaju glavni
+prozor. F ili dvoklik otvaraju ceo ekran. U celom ekranu pomeri miš
+za dugmad PiP i ↩ u gornjem desnom uglu.

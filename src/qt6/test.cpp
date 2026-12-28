@@ -272,9 +272,60 @@ int main(int argc, char **argv) {
     check(controls->isVisible() && video->size() == fullSize &&
               video->geometry().contains(controls->geometry().center()),
           "fullscreen stable video");
+    auto fullBar = w.findChild<QWidget *>("fullBar");
+    check(fullBar && fullBar->isVisible(), "fullscreen window controls");
     key(Qt::Key_Escape);
     check(!w.isFullScreen(), "escape");
     check(list->isVisible(), "restore playlist");
+    auto oldSize = w.size();
+    auto oldTime = number("time-pos");
+    key(Qt::Key_P, Qt::ControlModifier);
+    auto mini = w.findChild<QWidget *>("miniBar");
+    auto mp = w.findChild<QPushButton *>("miniPlay");
+    auto mm = w.findChild<QPushButton *>("miniMute");
+    check(mini && mini->isVisible() && !controls->isVisible() &&
+              !list->isVisible() && w.width() <= 480 &&
+              w.windowFlags().testFlag(Qt::WindowStaysOnTopHint),
+          "PiP compact window on top");
+    check(qAbs(oldTime - number("time-pos")) < 0.1 &&
+              number("playlist-pos") == 0,
+          "PiP preserves position and episode");
+    if (mp && mm) {
+      mp->click();
+      QTest::qWait(270);
+      mp->click();
+      QTest::qWait(200);
+      mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
+      check(paused && number("time-pos") > oldTime, "PiP play and pause");
+      mm->click();
+      QTest::qWait(200);
+      int silent = 0;
+      mpv_get_property(h, "mute", MPV_FORMAT_FLAG, &silent);
+      check(silent, "PiP mute");
+      mm->click();
+    }
+    w.resize(425, 248);
+    w.move(95, 115);
+    QTest::qWait(220);
+    auto savedSize = w.size();
+    auto savedPoint = w.pos();
+    key(Qt::Key_Escape);
+    check(w.size() == oldSize && list->isVisible() && controls->isVisible() &&
+              !w.windowFlags().testFlag(Qt::WindowStaysOnTopHint),
+          "restore normal window after PiP");
+    key(Qt::Key_P, Qt::ControlModifier);
+    check(w.size() == savedSize &&
+              (w.pos() - savedPoint).manhattanLength() < 12,
+          "remember PiP size and location");
+    key(Qt::Key_F);
+    check(w.isFullScreen() && !mini->isVisible(), "PiP to fullscreen");
+    key(Qt::Key_P, Qt::ControlModifier);
+    check(!w.isFullScreen() && mini->isVisible(), "fullscreen to PiP");
+    w.findChild<QPushButton *>("miniBack")->click();
+    QTest::qWait(300);
+    check(list->isVisible() && !mini->isVisible(),
+          "return playlist from PiP toolbar");
+    check(w.size() == oldSize, "return from PiP toolbar");
     list->setCurrentRow(1);
     key(Qt::Key_Delete);
     check(list->count() == 1, "remove");

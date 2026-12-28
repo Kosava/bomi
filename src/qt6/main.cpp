@@ -73,10 +73,6 @@ public:
                                {}};
     mpv_render_context_render(render, args);
   }
-  void mouseDoubleClickEvent(QMouseEvent *) override {
-    auto w = window();
-    w->isFullScreen() ? w->showNormal() : w->showFullScreen();
-  }
 };
 
 QString stamp(int t) {
@@ -118,6 +114,22 @@ class Player : public QWidget {
   QVariantAnimation slide;
   bool floating = false;
   bool listBeforeFull = false;
+  bool mini = false, previousList = false, previousTop = false;
+  QByteArray previousGeometry, beforeFullscreen;
+  QWidget *miniBar = nullptr, *fullBar = nullptr;
+  QPushButton *miniPlay = nullptr, *miniMute = nullptr;
+  QSlider *miniSeek = nullptr;
+  QAction *topAction = nullptr, *miniAction = nullptr;
+  void setupMini();
+  void setMini(bool on);
+  void setPlaylistVisible(bool visible) {
+    if (mini)
+      previousList = visible;
+    else if (isFullScreen() && !visible)
+      listBeforeFull = false;
+    else
+      list->setVisible(visible);
+  }
   double reveal = 1;
   void applyTheme();
   void setupWelcome();
@@ -219,7 +231,9 @@ class Player : public QWidget {
   void closeEvent(QCloseEvent *e) override {
     captureTracks();
     remember();
-    prefs.setValue("geometry", saveGeometry());
+    if (mini)
+      prefs.setValue("miniGeometry", saveGeometry());
+    prefs.setValue("geometry", mini ? previousGeometry : saveGeometry());
     QWidget::closeEvent(e);
   }
   QString value(const QByteArray &key) {
@@ -373,6 +387,16 @@ class Player : public QWidget {
     mpv_get_property(h, "pause", MPV_FORMAT_FLAG, &paused);
     bool classic = prefs.value("classic", true).toBool();
     bool silent = value("mute") == "yes";
+    if (mini) {
+      miniPlay->setText(idle || paused ? "▶" : "Ⅱ");
+      miniMute->setIcon(
+          QIcon(icons + (silent ? "speaker-off.png" : "speaker-on.png")));
+      miniSeek->setEnabled(dur > 0);
+      if (!miniSeek->isSliderDown()) {
+        miniSeek->setMaximum(dur);
+        miniSeek->setValue(t);
+      }
+    }
     if (classic) {
       play->setIcon(
           QIcon(idle || paused ? icons + "play.png" : icons + "pause.png"));
@@ -432,6 +456,17 @@ class Player : public QWidget {
 
 public:
   void openRequest(QStringList paths, bool append);
+  void fullScreen(bool on) {
+    if (on == isFullScreen())
+      return;
+    if (on) {
+      beforeFullscreen = mini ? previousGeometry : saveGeometry();
+      if (mini)
+        setMini(false);
+      showFullScreen();
+    } else
+      showNormal();
+  }
   void load(QStringList paths) {
     paths = sessions::normalize(paths);
     if (paths.isEmpty())
@@ -478,7 +513,10 @@ public:
         command({"loadfile", paths[i].toUtf8(), "append"});
     if (selected)
       command({"playlist-move", "0", QByteArray::number(selected + 1)});
-    list->setVisible(paths.size() > 1 && !isFullScreen());
+    if (isFullScreen())
+      listBeforeFull = paths.size() > 1;
+    else
+      setPlaylistVisible(paths.size() > 1);
     command({"set", "pause", "no"});
   }
   explicit Player(mpv_handle *handle, QNetworkAccessManager *network = nullptr)
@@ -576,8 +614,9 @@ public:
     };
     connect(volume, &QSlider::valueChanged, this, adjust);
     adjust(volume->value());
-    auto full = [this] { isFullScreen() ? showNormal() : showFullScreen(); };
+    auto full = [this] { fullScreen(!isFullScreen()); };
     button(row, "⛶", "Ceo ekran (F)", full);
+    setupMini();
     setupPanel();
     restoreGeometry(prefs.value("geometry").toByteArray());
     mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
@@ -603,6 +642,7 @@ public:
 
 #include "appearance.inc"
 #include "frames.inc"
+#include "mini.inc"
 #include "session.inc"
 #include "streams.inc"
 

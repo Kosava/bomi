@@ -182,7 +182,7 @@ void Player::networkDialog() {
       streamNames.insert(ch.url, ch.name);
     if (enqueue && list->count()) {
       command({"loadfile", ch.url.toUtf8(), "append"});
-      list->show();
+      setPlaylistVisible(true);
     } else {
       title->setText("Povezivanje • " + ch.name);
       load({ch.url});

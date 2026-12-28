@@ -33,7 +33,7 @@ MediaPlayer2::MediaPlayer2(QObject *root)
 MediaPlayer2::~MediaPlayer2() { delete d; }
 bool MediaPlayer2::isFullScreen() const { return d->w->isFullScreen(); }
 void MediaPlayer2::setFullScreen(bool on) {
-  on ? d->w->showFullScreen() : d->w->showNormal();
+  static_cast<::Player *>(d->w)->fullScreen(on);
 }
 QStringList MediaPlayer2::supportedUriSchemes() const {
   return {"file", "http", "https"};

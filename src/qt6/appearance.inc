@@ -94,6 +94,12 @@ void Player::positionPanel() {
   if (!floating)
     return;
   auto area = video->geometry();
+  if (mini) {
+    miniBar->setGeometry(area.left(), area.bottom() + 1 - 42, area.width(), 42);
+    return;
+  }
+  fullBar->adjustSize();
+  fullBar->move(area.right() - fullBar->width() - 14, area.top() + 14);
   const int margin = area.width() > 680 ? 18 : 0;
   int maxWidth = quick && panels->currentWidget() == quick &&
                          quick->rootObject() &&
@@ -111,6 +117,16 @@ void Player::positionPanel() {
 void Player::showPanel(bool visible, bool animate) {
   if (!floating)
     return;
+  if (mini) {
+    positionPanel();
+    miniBar->setVisible(visible);
+    if (visible)
+      miniBar->raise();
+    return;
+  }
+  fullBar->setVisible(visible && isFullScreen());
+  if (fullBar->isVisible())
+    fullBar->raise();
   auto target = visible ? 1. : 0.;
   if (visible) {
     footer->show();
@@ -136,12 +152,22 @@ void Player::layoutPanel() {
   slide.stop();
   hideControls.stop();
   video->unsetCursor();
-  bool overlay = isFullScreen() || prefs.value("floating", false).toBool();
+  fullBar->hide();
+  miniBar->hide();
+  bool overlay =
+      mini || isFullScreen() || prefs.value("floating", false).toBool();
   if (overlay && !floating)
     layout()->removeWidget(footer);
   if (!overlay && floating)
     layout()->addWidget(footer);
   floating = overlay;
+  if (mini) {
+    footer->hide();
+    showPanel(true, false);
+    if (!idle)
+      hideControls.start(prefs.value("cursorDelay", 2200).toInt());
+    return;
+  }
   if (!overlay) {
     footer->show();
     return;
@@ -176,7 +202,9 @@ void Player::setupPanel() {
   connect(&hideControls, &QTimer::timeout, this, [this] {
     if (!floating || idle)
       return;
-    if (footer->underMouse() || seek->isSliderDown() ||
+    if ((mini && (miniBar->underMouse() || miniSeek->isSliderDown())) ||
+        (isFullScreen() && fullBar->underMouse()) ||
+        (footer->isVisible() && footer->underMouse()) || seek->isSliderDown() ||
         volume->isSliderDown() || QApplication::activePopupWidget()) {
       hideControls.start(500);
       return;
