@@ -40,9 +40,10 @@ void Player::remember(bool finished) {
     return;
   if (prefs.value("rememberTracks", true).toBool() && !tracksState.isEmpty())
     prefs.setValue(trackKey(current), tracksState);
-  if (finished)
+  if (finished) {
+    prefs.setValue(watchedKey(current), true);
     prefs.remove(positionKey(current));
-  else if (lastPosition > 0)
+  } else if (lastPosition > 0)
     prefs.setValue(positionKey(current), lastPosition);
 }
 void Player::history() {
@@ -62,10 +63,11 @@ void Player::history() {
   });
   connect(&items, &QListWidget::itemActivated, &dialog,
           [&] { dialog.accept(); });
-  QPushButton clear("Obriši istoriju i sačuvane pozicije");
+  QPushButton clear("Obriši istoriju, pozicije i oznake gledanja");
   connect(&clear, &QPushButton::clicked, &dialog, [&] {
     prefs.remove("recent");
     prefs.remove("positions");
+    prefs.remove("watched");
     prefs.remove("tracks");
     current.clear();
     dialog.reject();
@@ -868,6 +870,7 @@ void Player::menus() {
   action(tools, "Ponovi izmenu", "Ctrl+Shift+Z",
          [this] { restore(redo, undo); });
   action(tools, "Pregled titla…", "Shift+V", [this] { subtitleView(); });
+  action(tools, "Biblioteka…", "Ctrl+L", [this] { library(); });
   action(tools, "Istorija…", "C", [this] { history(); });
   action(tools, "Podaci o reprodukciji…", "Tab", [this] { showInfo(); });
   action(tools, "Podešavanja…", "P", [this] { settings(); });

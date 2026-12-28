@@ -5,13 +5,14 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-10-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-11-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
 
 | Prečica | Funkcija |
 | --- | --- |
+| Ctrl+L | Biblioteka filmova i serija |
 | Ctrl+F ili Ctrl+O, Ctrl+G, Ctrl+U | Otvori fajlove, fasciklu ili URL |
 | Space, F, Esc | Pauza, ceo ekran, prekid A–B i izlazak iz celog ekrana |
 | ← / →, Page Up / Down, Home / End | Pomeri za 5, 30 ili 60 sekundi |
@@ -181,3 +182,21 @@ Bomi ne uključuje sistemski HDR režim monitora.
 
 Tab prikazuje rezoluciju, ulazni format i oznake PQ ili HLG kad postoje,
 aktivan dekoder, podešavanja izlaza i broj ispuštenih kadrova.
+
+## Revizija 11
+
+Ctrl+L otvara biblioteku lokalnih video fajlova. Izaberi „Dodaj fasciklu…”.
+Bomi pamti spisak fascikli i skenira njihove podfascikle pri otvaranju
+biblioteke i na dugme „Osveži”. Uklanjanje sa spiska ostavlja fajlove na disku.
+
+Za Film.mkv stavi Film.jpg ili Film-poster.png pored videa. Zajednička
+naslovnica može se zvati poster.jpg, folder.jpg ili cover.jpg. Prikazuje se
+uz izabrani naslov. Bomi grupiše epizode poput Serija.S01E02 po sezonama.
+Pretraga i filteri važe za sve dodate fascikle. Dvoklik pokreće video.
+
+Ako je uključena istorija, završetak reprodukcije označava video kao odgledan.
+Oznaku možeš promeniti i ručno. Ručno označavanje kao odgledano uklanja
+sačuvanu poziciju. Filter „Nastavi gledanje” prikazuje video sa sačuvanom
+pozicijom iz istorije (do 100 poslednjih fajlova). Za automatski nastavak
+uključi „Nastavi od sačuvane pozicije” u podešavanjima. Brisanje istorije
+briše i oznake gledanja, a zadržava spisak fascikli.

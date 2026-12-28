@@ -5,6 +5,7 @@
 #include <QOpenGLWidget>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtDBus>
 #include <QtNetwork>
 #include <QtWidgets>
@@ -184,6 +185,10 @@ class Player : public QWidget {
   void settings();
   void applySettings();
   void history();
+  void library();
+  QString watchedKey(QString path) {
+    return "watched/" + positionKey(path).section('/', 1);
+  }
   QLabel *preview = nullptr;
   QTimer previewTimer;
   QCache<int, QPixmap> previewCache{48};
@@ -602,6 +607,7 @@ public:
 #include "streams.inc"
 
 #include "controls.inc"
+#include "library.inc"
 #include "mpris.inc"
 #include "online.inc"
 

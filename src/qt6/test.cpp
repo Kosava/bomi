@@ -629,6 +629,67 @@ int main(int argc, char **argv) {
       });
       key(Qt::Key_Tab);
     }
+    auto nested = dir + "/Films";
+    QDir().mkpath(nested);
+    QFile::copy(argv[1], nested + "/Movie.mp4");
+    QImage cover(100, 150, QImage::Format_RGB32);
+    cover.fill(Qt::blue);
+    check(cover.save(nested + "/Movie.png"), "library cover fixture");
+    QSettings().setValue("libraryFolders", QStringList{dir, nested});
+    auto episode = dir + "/Show.S01E02.mp4";
+    auto posKey =
+        "positions/" +
+        QCryptographicHash::hash(episode.toUtf8(), QCryptographicHash::Sha256)
+            .toHex();
+    QSettings().setValue(posKey, 5);
+    QTimer::singleShot(200, &w, [&] {
+      auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      auto tree = d ? d->findChild<QTreeWidget *>() : nullptr;
+      auto filter = d ? d->findChild<QComboBox *>("libraryFilter") : nullptr;
+      auto order = d ? d->findChild<QComboBox *>("libraryOrder") : nullptr;
+      auto search = d ? d->findChild<QLineEdit *>() : nullptr;
+      bool ready = tree && filter && order && search &&
+                   QTest::qWaitFor([&] { return tree->isEnabled(); }, 4000);
+      check(ready, "library scan");
+      if (!ready) {
+        if (d)
+          d->reject();
+        return;
+      }
+      check(tree->topLevelItemCount() == 4, "movie and three season groups");
+      search->setText("movie");
+      auto poster = d->findChild<QLabel *>("libraryPoster");
+      check(tree->topLevelItemCount() == 1 && poster &&
+                !poster->pixmap().isNull(),
+            "recursive scan, deduplication and local poster");
+      d->findChild<QPushButton *>("libraryMark")->click();
+      search->clear();
+      filter->setCurrentIndex(2);
+      check(tree->topLevelItemCount() == 1 && tree->currentItem() &&
+                tree->currentItem()->text(0) == "Movie",
+            "watched filter");
+      filter->setCurrentIndex(0);
+      search->setText("Show.S01");
+      order->setCurrentIndex(1);
+      auto group = tree->topLevelItem(0);
+      check(group && group->childCount() == 3 &&
+                group->child(0)->text(0) == "Show.S01E10",
+            "library search and numeric descending sort");
+      filter->setCurrentIndex(1);
+      check(tree->currentItem() &&
+                tree->currentItem()->text(0) == "Show.S01E02",
+            "continue filter");
+      auto play = d->findChild<QPushButton *>("libraryPlay");
+      if (play && play->isEnabled())
+        play->click();
+      else
+        d->reject();
+    });
+    key(Qt::Key_L, Qt::ControlModifier);
+    check(QTest::qWaitFor(
+              [&] { return get("path") == episode && number("time-pos") >= 5; },
+              4000),
+          "resume from library");
     w.close();
   }
   mpv_terminate_destroy(h);
