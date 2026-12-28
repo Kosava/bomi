@@ -143,6 +143,10 @@ void Player::showInfo() {
                  "target-peak",
                  "scale",
                  "dscale",
+                 "cache",
+                 "demuxer-max-bytes",
+                 "demuxer-cache-duration",
+                 "current-edition",
                  "decoder-frame-drop-count",
                  "audio-codec",
                  "audio-params/samplerate",
@@ -215,6 +219,8 @@ void Player::applySettings() {
     if (prefs.contains(opt))
       command({"set", opt, prefs.value(opt).toByteArray()});
   }
+  routeAudio(prefs.value("leftSource", "Levi").toString(),
+             prefs.value("rightSource", "Desni").toString());
   setTray();
   switchPanel(prefs.value("panel", "Standard").toString());
   layoutPanel();
@@ -278,6 +284,17 @@ void Player::settings() {
   field("theme", "Tema prozora", {"Ponoć", "Grafit", "Šuma", "Sumrak"});
   field("icons", "Originalne ikone",
         {"classic", "Breeze", "Breeze Dark", "Faenza-Zukitwo"});
+  const QStringList cacheSizes = {"Automatski", "Isključeno", "16",  "32",
+                                  "64",         "128",        "256", "512"};
+  field("cacheLocal", "Keš lokalnih fajlova (MiB)", cacheSizes);
+  field("cacheNetwork", "Keš mrežnih izvora (MiB)", cacheSizes);
+  field("cacheDisc", "Keš diskova (MiB)", cacheSizes);
+  flag("discMenu", "Otvori DVD i Blu-ray u meniju diska", false);
+  auto cacheHint =
+      new QLabel("Keš i režim diska primenjuju se od sledećeg otvaranja. Za "
+                 "Blu-ray navigaciju uključi meni pre otvaranja.");
+  cacheHint->setWordWrap(true);
+  form->addRow(cacheHint);
   form = page("Video");
   field("hwdec", "Hardversko dekodiranje",
         {"auto-safe", "auto-copy", "vaapi", "vaapi-copy", "nvdec", "nvdec-copy",
@@ -374,6 +391,14 @@ void Player::settings() {
   field("alang", "Jezici zvuka", {"", "sr,hr,bs,en", "en"}, true);
   field("audio-channels", "Kanali",
         {"auto-safe", "auto", "stereo", "mono", "5.1", "7.1"});
+  const QStringList sources = {"Levi", "Desni", "Oba", "Tišina"};
+  field("leftSource", "Levi izlaz • izvor", sources);
+  field("rightSource", "Desni izlaz • izvor", sources);
+  auto channelHint = new QLabel(
+      "Levi i Desni čuvaju originalni raspored. Svaka druga kombinacija prvo "
+      "meša zvuk u stereo. Oba daje jednak udeo levog i desnog kanala.");
+  channelHint->setWordWrap(true);
+  form->addRow(channelHint);
   field("audio-pitch-correction", "Korekcija visine tona", {"yes", "no"});
   field("audio-normalize-downmix", "Normalizuj mešanje kanala", {"no", "yes"});
   QStringList devices{"auto"};
@@ -393,8 +418,22 @@ void Player::settings() {
   field("wheel", "Točkić miša",
         {"Jačina zvuka", "Premotavanje", "Uvećanje", "Isključeno"});
   field("wheelDirection", "Smer točkića", {"Normalan", "Obrnut"});
-  field("middle", "Srednji klik",
-        {"Pauza", "Bez zvuka", "Ceo ekran", "Isključeno"});
+  field("wheelCtrl", "Ctrl + točkić",
+        {"Uvećanje", "Jačina zvuka", "Premotavanje", "Isključeno"});
+  field("wheelShift", "Shift + točkić",
+        {"Premotavanje", "Jačina zvuka", "Uvećanje", "Isključeno"});
+  auto mouse = [&](QString key, QString label, QString initial) {
+    QStringList modes = {"Pauza", "Bez zvuka", "Ceo ekran",
+                         "PiP",   "Prethodni", "Sledeći",
+                         "Nazad", "Napred",    "Isključeno"};
+    modes.removeAll(initial);
+    modes.prepend(initial);
+    field(key, label, modes);
+  };
+  mouse("middle", "Srednji klik", "Pauza");
+  mouse("doubleClick", "Dvoklik", "Ceo ekran");
+  mouse("backButton", "Bočni taster nazad", "Nazad");
+  mouse("forwardButton", "Bočni taster napred", "Napred");
   field("volumeStep", "Korak zvuka (%)", {"5", "1", "2", "3", "10"});
   field("jump5", "Strelice (s)", {"5", "1", "2", "3", "10", "15", "30"});
   field("jump30", "Page Up / Down (s)",
@@ -541,7 +580,7 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
     }
     if (e->type() == QEvent::MouseButtonDblClick &&
         static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton) {
-      fullScreen(!isFullScreen());
+      mouseAction(prefs.value("doubleClick", "Ceo ekran").toString());
       return true;
     }
     if (e->type() == QEvent::MouseMove && floating) {
@@ -549,24 +588,25 @@ bool Player::eventFilter(QObject *o, QEvent *e) {
       showPanel(true);
       hideControls.start(prefs.value("cursorDelay", 2200).toInt());
     }
-    if (e->type() == QEvent::MouseButtonPress &&
-        static_cast<QMouseEvent *>(e)->button() == Qt::MiddleButton) {
-      auto mode = prefs.value("middle", "Pauza").toString();
-      if (mode == "Pauza")
-        toggle();
-      else if (mode == "Bez zvuka")
-        command({"cycle", "mute"});
-      else if (mode == "Ceo ekran")
-        fullScreen(!isFullScreen());
-      return true;
+    if (e->type() == QEvent::MouseButtonPress) {
+      auto button = static_cast<QMouseEvent *>(e)->button();
+      if (button == Qt::MiddleButton || button == Qt::BackButton ||
+          button == Qt::ForwardButton) {
+        auto action =
+            button == Qt::MiddleButton ? prefs.value("middle", "Pauza")
+            : button == Qt::BackButton ? prefs.value("backButton", "Nazad")
+                                       : prefs.value("forwardButton", "Napred");
+        mouseAction(action.toString());
+        return true;
+      }
     }
     if (e->type() == QEvent::Wheel) {
       auto wheel = static_cast<QWheelEvent *>(e);
       auto mode = prefs.value("wheel", "Jačina zvuka").toString();
       if (wheel->modifiers().testFlag(Qt::ControlModifier))
-        mode = "Uvećanje";
+        mode = prefs.value("wheelCtrl", "Uvećanje").toString();
       if (wheel->modifiers().testFlag(Qt::ShiftModifier))
-        mode = "Premotavanje";
+        mode = prefs.value("wheelShift", "Premotavanje").toString();
       auto delta = wheel->angleDelta().y() / 120.;
       if (prefs.value("wheelDirection") == "Obrnut")
         delta = -delta;
@@ -714,6 +754,7 @@ void Player::menus() {
   auto marks = p->addMenu("Obeleživači");
   connect(marks, &QMenu::aboutToShow, this,
           [this, marks] { bookmarkMenu(marks); });
+  discMenus(p);
   auto chapters = p->addMenu("Poglavlja");
   connect(chapters, &QMenu::aboutToShow, this, [this, chapters] {
     chapters->clear();
@@ -754,9 +795,15 @@ void Player::menus() {
          [this] { online(); });
   tracks(sub->addMenu("Zapis"), "sub", "sid");
   tracks(sub->addMenu("Drugi titl"), "sub", "secondary-sid");
-  action(sub, "Dodaj titl…", "Shift+F", [this] {
-    subtitle(QFileDialog::getOpenFileName(this, "Otvori titl"));
-  });
+  action(sub, "Dodaj titlove…", "Shift+F", [this] { chooseSubtitles(); });
+  action(sub, "Ponovo učitaj sve spoljne titlove", "Ctrl+Shift+R",
+         [this] { externalSubtitles(false); });
+  action(sub, "Ukloni sve spoljne titlove", "",
+         [this] { externalSubtitles(true); });
+  auto second = sub->addMenu("Podešavanje drugog titla");
+  step(second, "Kašnjenje 100 ms", "secondary-sub-delay", "0.1", "", "");
+  cmd(second, "Vrati sinhronizaciju", "", {"set", "secondary-sub-delay", "0"});
+  cmd(second, "Sakrij / prikaži", "", {"cycle", "secondary-sub-visibility"});
   cmd(sub, "Ponovo učitaj", "Shift+R", {"sub-reload"});
   cmd(sub, "Ukloni spoljni titl", "", {"sub-remove"});
   cmd(sub, "Sledeći zapis", "Shift+N", {"cycle", "sid"});
@@ -880,6 +927,17 @@ void Player::menus() {
   auto audio = bar->addMenu("Zvuk");
   action(audio, "Ekvilajzer…", "Ctrl+E", [this] { tuningDialog(true); });
   tracks(audio->addMenu("Zapis"), "audio", "aid");
+  auto channels = audio->addMenu("Raspored zvuka");
+  for (auto [label, left, right] : {std::tuple{"Izvorni", "Levi", "Desni"},
+                                    {"Zameni levi i desni", "Desni", "Levi"},
+                                    {"Samo levi", "Levi", "Levi"},
+                                    {"Samo desni", "Desni", "Desni"},
+                                    {"Spoji u mono", "Oba", "Oba"}})
+    channels->addAction(label, this, [this, left, right] {
+      prefs.setValue("leftSource", left);
+      prefs.setValue("rightSource", right);
+      routeAudio(left, right);
+    });
   action(audio, "Dodaj audio fajl…", "", [this] {
     auto path = QFileDialog::getOpenFileName(this, "Audio zapis");
     if (!path.isEmpty())

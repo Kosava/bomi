@@ -176,6 +176,15 @@ class Player : public QWidget {
   void networkDialog();
   QString mediaName();
   void menus();
+  void configureSource();
+  void discMenus(QMenu *menu);
+  void routeAudio(QString left, QString right);
+  QByteArray route;
+  void chooseSubtitles();
+  void addSubtitles(QStringList paths);
+  void externalSubtitles(bool remove);
+  void mouseAction(QString action);
+  bool event(QEvent *e) override;
   void blackFrame();
   void subtitleView();
   using Edit = QPair<QByteArray, QByteArray>;
@@ -297,6 +306,13 @@ class Player : public QWidget {
       auto e = mpv_wait_event(h, 0);
       if (e->event_id == MPV_EVENT_NONE)
         break;
+      if (e->event_id == MPV_EVENT_HOOK) {
+        auto hook = static_cast<mpv_event_hook *>(e->data);
+        if (e->reply_userdata == 4)
+          configureSource();
+        mpv_hook_continue(h, hook->id);
+        continue;
+      }
       if (e->event_id == MPV_EVENT_SEEK && media)
         emit media->Seeked(qint64(number("time-pos") * 1e6));
       if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
@@ -515,10 +531,13 @@ public:
     paths = sessions::normalize(paths);
     if (paths.isEmpty())
       return;
-    if (paths.size() == 1 && !idle &&
-        QStringList{"srt", "ass", "vtt", "ssa"}.contains(
-            QFileInfo(paths.first()).suffix().toLower())) {
-      subtitle(paths.first());
+    if (!idle &&
+        std::all_of(paths.cbegin(), paths.cend(), [](const auto &path) {
+          return QStringList{"srt", "ass", "vtt", "ssa", "sub", "idx", "smi"}
+                     .contains(QFileInfo(path).suffix().toLower()) &&
+                 (QFileInfo(path).isFile() || streams::valid(QUrl(path)));
+        })) {
+      addSubtitles(paths);
       return;
     }
     int selected = 0;
@@ -595,9 +614,7 @@ public:
     title->setTextFormat(Qt::PlainText);
     title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     top->addWidget(title, 1);
-    button(top, "Titl", "Dodaj titl", [this] {
-      subtitle(QFileDialog::getOpenFileName(this, "Otvori titl"));
-    });
+    button(top, "Titl", "Dodaj titlove", [this] { chooseSubtitles(); });
     button(top, "Lista", "Prikaži ili sakrij listu",
            [this] { list->setVisible(!list->isVisible()); });
     auto center = new QHBoxLayout;
@@ -667,6 +684,7 @@ public:
     setupMini();
     setupPanel();
     restoreGeometry(prefs.value("geometry").toByteArray());
+    mpv_hook_add(h, 4, "on_load", 10);
     mpv_observe_property(h, 1, "playlist", MPV_FORMAT_NONE);
     mpv_observe_property(h, 2, "metadata", MPV_FORMAT_NONE);
     mpv_observe_property(h, 3, "track-list", MPV_FORMAT_NONE);
@@ -700,6 +718,7 @@ public:
 #include "library.inc"
 #include "mpris.inc"
 #include "online.inc"
+#include "playback.inc"
 
 #include "panel.inc"
 #include "search.inc"
@@ -750,7 +769,8 @@ int main(int argc, char **argv) {
   mpv_set_option_string(h, "idle", "yes");
   mpv_set_option_string(
       h, "reset-on-next-file",
-      "audio-delay,sub-delay,aid,sid,sub-visibility,video-crop");
+      "audio-delay,sub-delay,aid,sid,sub-visibility,secondary-sid,secondary-"
+      "sub-delay,secondary-sub-visibility,video-crop");
   std::unique_ptr<QTemporaryDir> testDir;
   if (test) {
     testDir = std::make_unique<QTemporaryDir>();

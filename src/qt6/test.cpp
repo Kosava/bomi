@@ -18,7 +18,8 @@ int main(int argc, char **argv) {
   mpv_set_option_string(h, "idle", "yes");
   mpv_set_option_string(
       h, "reset-on-next-file",
-      "audio-delay,sub-delay,aid,sid,sub-visibility,video-crop");
+      "audio-delay,sub-delay,aid,sid,sub-visibility,secondary-sid,secondary-"
+      "sub-delay,secondary-sub-visibility,video-crop");
   streams::configure(h);
   if (mpv_initialize(h) < 0)
     return 3;
@@ -53,6 +54,8 @@ int main(int argc, char **argv) {
       }
     } network;
     qputenv("OPENSUBTITLES_API_KEY", "fixture");
+    QSettings().setValue("cacheLocal", "16");
+    QSettings().setValue("cacheNetwork", "32");
     Player w(h, &network);
     qunsetenv("OPENSUBTITLES_API_KEY");
     QObject::connect(&receiver, &WindowRequest::received, &w,
@@ -129,6 +132,50 @@ int main(int argc, char **argv) {
             }
       return false;
     };
+    check(get("cache") == "yes" &&
+              number("demuxer-max-bytes") == 16 * 1024 * 1024,
+          "local cache override");
+    check(playback::cacheKey("bd:////dev/sr0") == "cacheDisc" &&
+              playback::cacheKey("dvd:////media/test.iso") == "cacheDisc" &&
+              playback::cacheKey("cdda:///dev/sr0") == "cacheDisc" &&
+              playback::navigation(Qt::Key_Return) == "select" &&
+              playback::navigation(Qt::Key_Up) == "up",
+          "disc source and navigation keys");
+    QSettings().setValue("doubleClick", "Bez zvuka");
+    QTest::mouseDClick(video, Qt::LeftButton);
+    check(QTest::qWaitFor([&] { return get("mute") == "yes"; }, 1200) &&
+              !w.isFullScreen(),
+          "custom double click");
+    QSettings().setValue("backButton", "Bez zvuka");
+    QTest::mouseClick(video, Qt::BackButton);
+    check(QTest::qWaitFor([&] { return get("mute") == "no"; }, 1200),
+          "custom mouse back button");
+    QSettings().remove("doubleClick");
+    QSettings().remove("backButton");
+    auto impulse = [&](QString left, QString right, float first, float second) {
+      QProcess process;
+      process.start("/usr/bin/ffmpeg",
+                    {"-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "2",
+                     "-i", "pipe:0", "-af",
+                     QString::fromUtf8(playback::stereoFilter(left, right)),
+                     "-f", "f32le", "pipe:1"});
+      if (!process.waitForStarted(2000))
+        return false;
+      float samples[128] = {0.5f, -0.25f};
+      process.write(reinterpret_cast<const char *>(samples), sizeof(samples));
+      process.closeWriteChannel();
+      if (!process.waitForFinished(3000) || process.exitCode() != 0)
+        return false;
+      auto data = process.readAllStandardOutput();
+      if (data.size() != sizeof(samples))
+        return false;
+      memcpy(samples, data.constData(), sizeof(samples));
+      return qAbs(samples[0] - first) < 0.0001f &&
+             qAbs(samples[1] - second) < 0.0001f;
+    };
+    check(impulse("Desni", "Levi", -0.25f, 0.5f) &&
+              impulse("Oba", "Tišina", 0.125f, 0.f),
+          "stereo impulse routing and mute");
     auto original = w.geometry();
     key(Qt::Key_QuoteLeft);
     check(w.screen()->availableGeometry().contains(w.geometry()) &&
@@ -198,6 +245,16 @@ int main(int argc, char **argv) {
     key(Qt::Key_E, Qt::ControlModifier);
     check(QSettings().value("tuning").toMap()["1000"].toInt() == -6,
           "saved EQ");
+    check(trigger("Raspored zvuka", "Zameni levi i desni") &&
+              filter().contains("bomi_route") && filter().contains("equalizer"),
+          "channel swap with EQ");
+    check(trigger("Raspored zvuka", "Spoji u mono") &&
+              filter().count("bomi_route") == 1,
+          "replace channel mapping");
+    check(trigger("Raspored zvuka", "Izvorni") &&
+              !filter().contains("bomi_route") &&
+              filter().contains("equalizer"),
+          "restore channel mapping without removing EQ");
     QTimer::singleShot(300, &w, [&] {
       auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
       if (!d)
@@ -747,6 +804,9 @@ int main(int argc, char **argv) {
               },
               4000),
           "HTTP video playback");
+    check(get("cache") == "yes" &&
+              number("demuxer-max-bytes") == 32 * 1024 * 1024,
+          "network cache overrides local cache");
     check(QSettings().value("recent") == recent,
           "exclude streams from history");
     if (argc == 4) {
@@ -847,6 +907,40 @@ int main(int argc, char **argv) {
               [&] { return get("path") == episode && number("time-pos") >= 5; },
               4000),
           "resume from library");
+    check(number("demuxer-max-bytes") == 16 * 1024 * 1024,
+          "local cache restored after HTTP");
+    auto first = tmp.filePath("First.srt"), second = tmp.filePath("Second.srt");
+    check(QFile::copy(side.fileName(), first) &&
+              QFile::copy(side.fileName(), second),
+          "batch subtitle fixtures");
+    auto beforeTracks = number("track-list/count");
+    w.load({first, second});
+    check(QTest::qWaitFor(
+              [&] {
+                return number("track-list/count") == beforeTracks + 2 &&
+                       get("current-tracks/sub/external-filename") == first;
+              },
+              3000),
+          "add two subtitles and select first");
+    auto mainDelay = number("sub-delay");
+    auto secondId =
+        get(("track-list/" + QByteArray::number(int(beforeTracks) + 1) + "/id")
+                .constData())
+            .toUtf8();
+    check(!secondId.isEmpty() &&
+              mpv_set_property_string(h, "secondary-sid",
+                                      secondId.constData()) >= 0 &&
+              trigger("Podešavanje drugog titla", "Kašnjenje 100 ms +") &&
+              qAbs(number("secondary-sub-delay") - 0.1) < 0.001 &&
+              number("sub-delay") == mainDelay,
+          "independent secondary subtitle timing");
+    check(trigger("Titl", "Ponovo učitaj sve spoljne titlove") &&
+              number("track-list/count") == beforeTracks + 2,
+          "reload external subtitles");
+    check(trigger("Titl", "Ukloni sve spoljne titlove") &&
+              number("track-list/count") == beforeTracks &&
+              QFileInfo::exists(first) && QFileInfo::exists(second),
+          "unload external tracks without deleting files");
     check(trigger("Alatke", "Zatvori posle poslednjeg fajla"),
           "enable playlist auto-exit");
     auto part1 = tmp.filePath("Prvi deo.mp4"),

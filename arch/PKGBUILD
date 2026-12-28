@@ -1,7 +1,7 @@
 # Build from this checkout with cd arch && makepkg -f
 pkgname=bomi
 pkgver=0.9.0.r3.qt6
-pkgrel=15
+pkgrel=16
 pkgdesc="Bomi media player, local Qt 6 edition"
 arch=(x86_64)
 url="https://github.com/Kosava/bomi"

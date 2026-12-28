@@ -5,7 +5,7 @@ Originalna verzija ostaje u src/bomi. Za izgradnju iz korena projekta na CachyOS
 
     cd arch
     makepkg -sf
-    sudo pacman -U ./bomi-0.9.0.r3.qt6-15-x86_64.pkg.tar.zst
+    sudo pacman -U ./bomi-0.9.0.r3.qt6-16-x86_64.pkg.tar.zst
 
 Desni klik otvara meni i u prikazu preko celog ekrana. Srednji klik pauzira.
 Točkić miša podešava zvuk. Dvoklik uključuje ili isključuje ceo ekran.
@@ -279,3 +279,35 @@ možeš instalirati opcioni paket qt6-imageformats.
 MPRIS prati redosled preko identifikatora stavki. Zamena ili pražnjenje liste
 poništava indikator mešanja. Za promene izvan Bomija plejer može prepoznati
 promenu poretka, ali ne i uzrok promene ili mešanje koje je dalo isti poredak.
+
+## Revizija 16
+
+**Zvuk.** Meni Zvuk → Raspored zvuka može da zameni levi i desni kanal,
+pošalje samo levi ili desni na oba izlaza ili spoji kanale u mono.
+U Podešavanja → Zvuk izaberi izvor za svaki stereo izlaz zasebno, uključujući
+tišinu. Kombinacija Levi / Desni uklanja dodatni filter i čuva izvorni
+raspored. Ostale kombinacije koriste stereo miks. Ekvilajzer ostaje zaseban.
+
+**Titlovi.** Shift+F otvara izbor više titlova. Možeš ih i prevući na aktivni
+video. Prvi se bira odmah, ostali postaju dostupni preko menija Titl.
+Ctrl+Shift+R ponovo učitava sve spoljne titlove. Uklanjanje iz plejera
+ostavlja fajlove na disku. Za dva istovremena titla izaberi glavni zapis i
+Drugi titl. U podmeniju Podešavanje drugog titla menjaj njegovo kašnjenje
+ili vidljivost nezavisno od prvog titla.
+
+**Miš.** Podešavanja → Kontrole nudi izbor za dvoklik, srednji klik,
+oba bočna tastera i točkić sa Ctrl ili Shift. Za skok napred ili nazad
+koristi se korak strelica.
+
+**Keš.** U Podešavanja → Opšte odredi zasebno ponašanje za lokalne fajlove,
+mrežne adrese i optičke diskove. Automatski prepušta izbor mpv-u.
+Broj u MiB ograničava količinu podataka koje mpv učitava unapred.
+Promena važi od sledećeg otvaranja, uključujući prelaz na narednu stavku
+liste. Tab prikazuje aktivne vrednosti.
+
+**Diskovi.** U Opšte uključi otvaranje u meniju pre nego što otvoriš
+Blu-ray sa navigacijom. Reprodukcija → Navigacija diska sadrži komande
+za DVD i Blu-ray. U aktivnom meniju diska koristi strelice i Enter.
+Reprodukcija → Izdanja i naslovi prikazuje dostupna izdanja koja prijavi
+mpv. Mogućnosti zavise od diska i instaliranog mpv-a. BD-J meniji mogu
+zahtevati dodatno Java okruženje i podršku biblioteke libbluray.
